@@ -5,6 +5,7 @@ import type { GameEvent, ProjectileSnapshot, WeaponId } from '../shared/types.js
 import { getRoundRules, type RoundRules } from '../shared/modifiers.js';
 import { isParrying, parryMelee, parryProjectile } from './parry.js';
 import type { PhysicsWorld } from './physics.js';
+import type { MatchStats } from './match-stats.js';
 
 export interface ServerPlayer {
   id: string;
@@ -93,6 +94,8 @@ export class CombatSystem {
   public projectiles: ServerProjectile[] = [];
 
   private rules: RoundRules = getRoundRules(null);
+
+  constructor(private readonly stats: MatchStats | null = null) {}
 
   public reset(rules: RoundRules = getRoundRules(null)): void {
     this.rules = rules;
@@ -193,6 +196,7 @@ export class CombatSystem {
       if (diff <= halfArc || dist < 26) {
         if (isParrying(target)) {
           parryMelee(target, attacker, events);
+          this.stats?.recordParry(target.id);
           continue;
         }
         hitSomeone = true;
@@ -516,6 +520,7 @@ export class CombatSystem {
           ) {
             if (isParrying(target)) {
               parryProjectile(proj, target, players.get(proj.ownerId) ?? null, events);
+              this.stats?.recordParry(target.id);
               parried = true;
               break;
             }
@@ -677,12 +682,14 @@ export class CombatSystem {
       target.blockStamina = Math.max(0, target.blockStamina - rawDamage * 0.9);
     }
 
+    const hpBefore = target.hp;
     target.hp = Math.max(0, target.hp - damage);
     target.hurtTimer = blocked ? 0.08 : 0.18;
 
     if (attacker && attacker.id !== target.id) {
       target.lastDamagerId = attacker.id;
       target.lastDamagedAt = now;
+      this.stats?.recordDamage(attacker.id, target.id, hpBefore - target.hp);
     }
 
     Matter.Body.setVelocity(target.body, {

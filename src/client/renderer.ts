@@ -14,6 +14,9 @@ import type {
 import type { SoundEngine } from './audio.js';
 import { ArenaCamera } from './camera.js';
 
+// O ponto do aparo fica no corpo; o texto precisa nascer acima do nome do jogador.
+const PARRY_TEXT_RISE = 100;
+
 interface Particle {
   x: number;
   y: number;
@@ -246,7 +249,7 @@ export class GameRenderer {
           this.spawnBurst(ev.x, ev.y, 10, '#dff9fb', 4.5);
           this.floatingTexts.push({
             x: ev.x,
-            y: ev.y - 30,
+            y: ev.y - PARRY_TEXT_RISE,
             vy: -36,
             text: 'APAROU!',
             color: '#ffffff',

@@ -20,6 +20,7 @@ import { CombatSystem, endFreeze, type ServerPlayer } from './combat.js';
 import { decayParryTimers, updateParryWindow } from './parry.js';
 import { getRoundRules, pickRoundModifier, type RoundRules } from '../shared/modifiers.js';
 import { pickDropPosition } from './weapon-drop.js';
+import { FALL_CAUSES, MatchStats } from './match-stats.js';
 
 interface WeaponPickup {
   id: string;
@@ -61,7 +62,9 @@ export class GameRoom {
   private pickups: Map<string, WeaponPickup> = new Map();
 
   private physics = new PhysicsWorld();
-  private combat = new CombatSystem();
+  // A contagem fecha em match_end: a câmera lenta final não conta.
+  private stats = new MatchStats(() => this.phase !== 'match_end');
+  private combat = new CombatSystem(this.stats);
 
   private tick = 0;
   private phaseTimerMs = 0;
@@ -281,6 +284,7 @@ export class GameRoom {
     this.roundNumber = 0;
     this.matchWinnerId = null;
     this.matchWinnerName = null;
+    this.stats.reset();
 
     // Pick initial map
     if (this.preferredMap === 'random') {
@@ -300,6 +304,12 @@ export class GameRoom {
     this.startGame(requesterId);
   }
 
+  public requestReturnToLobby(requesterId: string): boolean {
+    if (requesterId !== this.hostId || this.phase !== 'match_end') return false;
+    this.returnToLobby();
+    return true;
+  }
+
   public returnToLobby(): void {
     this.stopLoop();
     this.phase = 'lobby';
@@ -312,6 +322,7 @@ export class GameRoom {
       p.body = null;
       p.alive = false;
       p.ready = p.isBot;
+      p.score = 0;
     }
     this.broadcastRoomState();
   }
@@ -537,9 +548,9 @@ export class GameRoom {
         pos.x < -GAME_CONFIG.KILL_ZONE_PADDING ||
         pos.x > GAME_CONFIG.WORLD_WIDTH + GAME_CONFIG.KILL_ZONE_PADDING
       ) {
-        cause = 'caiu do mapa';
+        cause = FALL_CAUSES.offMap;
       } else if (this.lavaY !== null && pos.y + GAME_CONFIG.PLAYER_HEIGHT * this.rules.bodyScale * 0.4 >= this.lavaY) {
-        cause = 'caiu na lava';
+        cause = FALL_CAUSES.lava;
         // Launch upward slightly for dramatic ragdoll
         Matter.Body.setVelocity(p.body, { x: p.body.velocity.x, y: -11 });
       }
@@ -934,6 +945,7 @@ export class GameRoom {
     if (p.lastDamagerId && now - p.lastDamagedAt <= 5000) {
       killer = this.players.get(p.lastDamagerId) ?? null;
     }
+    this.stats.recordDeath(p.id, killer?.id ?? null, cause);
 
     this.pendingEvents.push({
       type: 'kill',
@@ -1143,6 +1155,7 @@ export class GameRoom {
       platforms: this.physics.getPlatformSnapshots(),
       ragdolls: this.physics.getRagdollSnapshots(),
       events,
+      awards: this.phase === 'match_end' ? this.stats.computeAwards(Array.from(this.players.values())) : [],
     };
   }
 

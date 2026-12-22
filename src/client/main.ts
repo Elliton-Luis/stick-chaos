@@ -104,6 +104,7 @@ const ui = new UIController({
   onRemoveBot: () => network.removeBot(),
   onSelectMap: (mapId) => network.selectMap(mapId),
   onRematch: () => network.rematch(),
+  onReturnToLobby: () => network.returnToLobby(),
   onToggleMute: () => {
     sound.muted = !sound.muted;
     return sound.muted;

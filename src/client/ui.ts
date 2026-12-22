@@ -2,7 +2,7 @@ import { GAME_CONFIG } from '../shared/config.js';
 import { MAPS } from '../shared/maps.js';
 import { ROUND_MODIFIERS } from '../shared/modifiers.js';
 import { WEAPONS } from '../shared/weapons.js';
-import type { GameSnapshot, MapId, RoomState } from '../shared/types.js';
+import type { GameSnapshot, MapId, PlayerSnapshot, RoomState } from '../shared/types.js';
 import type { KillFeedItem } from './renderer.js';
 
 export interface UIHandlers {
@@ -15,6 +15,7 @@ export interface UIHandlers {
   onRemoveBot: () => void;
   onSelectMap: (mapId: MapId | 'random') => void;
   onRematch: () => void;
+  onReturnToLobby: () => void;
   onToggleMute: () => boolean;
 }
 
@@ -52,6 +53,9 @@ export class UIController {
   private winnerNameEl = document.getElementById('winner-name')!;
   private finalScoresEl = document.getElementById('final-scores')!;
   private btnRematch = document.getElementById('btn-rematch') as HTMLButtonElement;
+  private finalAwardsEl = document.getElementById('final-awards')!;
+  private btnReturnLobby = document.getElementById('btn-return-lobby') as HTMLButtonElement;
+  private waitingHostEl = document.getElementById('waiting-host')!;
 
   constructor(private handlers: UIHandlers) {
     // Restore nickname from localStorage
@@ -111,6 +115,7 @@ export class UIController {
     this.btnAddBot.addEventListener('click', () => this.handlers.onAddBot());
     this.btnRemoveBot.addEventListener('click', () => this.handlers.onRemoveBot());
     this.btnRematch.addEventListener('click', () => this.handlers.onRematch());
+    this.btnReturnLobby.addEventListener('click', () => this.handlers.onReturnToLobby());
 
     this.mapSelect.addEventListener('change', () => {
       this.handlers.onSelectMap(this.mapSelect.value as MapId | 'random');
@@ -261,25 +266,41 @@ export class UIController {
       this.banner.classList.remove('hidden');
       this.matchEndOverlay.classList.add('hidden');
     } else if (snapshot.phase === 'match_end' && !snapshot.slowMotion) {
-      this.banner.classList.add('hidden');
-      this.matchEndOverlay.classList.remove('hidden');
-      this.winnerNameEl.textContent = `🏆 ${snapshot.matchWinnerName ?? 'Vencedor'} venceu a partida!`;
-      this.finalScoresEl.innerHTML = sorted
-        .map(
-          (p, i) => `
-          <div class="final-row">
-            <span>#${i + 1}</span>
-            <span class="color-dot" style="background:${p.color}"></span>
-            <span class="player-name">${this.escapeHtml(p.name)}</span>
-            <span class="spts">${p.score} pts</span>
-          </div>`
-        )
-        .join('');
-      this.btnRematch.classList.toggle('hidden', !isHost);
+      this.showMatchEnd(snapshot, sorted, isHost);
     } else {
       this.banner.classList.add('hidden');
       this.matchEndOverlay.classList.add('hidden');
     }
+  }
+
+  private showMatchEnd(snapshot: GameSnapshot, ranking: PlayerSnapshot[], isHost: boolean): void {
+    this.banner.classList.add('hidden');
+    this.matchEndOverlay.classList.remove('hidden');
+    this.winnerNameEl.textContent = `🏆 ${snapshot.matchWinnerName ?? 'Vencedor'} venceu a partida!`;
+    this.finalScoresEl.innerHTML = ranking
+      .map(
+        (p, i) => `
+        <div class="final-row">
+          <span>#${i + 1}</span>
+          <span class="color-dot" style="background:${p.color}"></span>
+          <span class="player-name">${this.escapeHtml(p.name)}</span>
+          <span class="spts">${p.score} pts</span>
+        </div>`
+      )
+      .join('');
+    this.finalAwardsEl.innerHTML = snapshot.awards
+      .map(
+        (award) => `
+        <div class="final-row">
+          <span class="award-title">${this.escapeHtml(award.title)}</span>
+          <span class="player-name">${this.escapeHtml(award.playerName)}</span>
+          <span class="spts">${award.value}</span>
+        </div>`
+      )
+      .join('');
+    this.btnRematch.classList.toggle('hidden', !isHost);
+    this.btnReturnLobby.classList.toggle('hidden', !isHost);
+    this.waitingHostEl.classList.toggle('hidden', isHost);
   }
 
   private updateSuddenDeathWarning(remainingMs: number | null): void {

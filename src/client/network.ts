@@ -1,6 +1,8 @@
 import Peer, { type DataConnection } from 'peerjs';
 import { GameRoom } from '../server/game.js';
+import { separateEvents } from '../shared/snapshot-delivery.js';
 import type {
+  GameEvent,
   GameSnapshot,
   MapId,
   PlayerInput,
@@ -16,6 +18,7 @@ type CtrlMsg =
   | { type: 'join'; name: string }
   | { type: 'join_ack'; ok: boolean; code?: string; playerId?: string; error?: string }
   | { type: 'room_state'; state: RoomState }
+  | { type: 'events'; events: GameEvent[] }
   | { type: 'toggle_ready' }
   | { type: 'leave' }
   | { type: 'ping'; sentAt: number }
@@ -62,6 +65,7 @@ export class NetworkClient {
 
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private snapshotBuffer: TimedSnapshot[] = [];
+  private inLobby = false;
   private readonly interpDelayMs = 24;
 
   public onRoomState: ((state: RoomState) => void) | null = null;
@@ -100,6 +104,7 @@ export class NetworkClient {
     this.isHost = false;
     this.pingMs = 0;
     this.snapshotBuffer = [];
+    this.inLobby = false;
   }
 
   public createRoom(name: string): Promise<{ ok: boolean; code?: string; error?: string }> {
@@ -134,7 +139,7 @@ export class NetworkClient {
           code,
           id,
           (state) => {
-            this.onRoomState?.(state);
+            this.handleRoomState(state);
             const msg: CtrlMsg = { type: 'room_state', state };
             for (const conn of this.peerCtrlConns.values()) {
               if (conn.open) conn.send(msg);
@@ -142,15 +147,7 @@ export class NetworkClient {
           },
           (snapshot) => {
             this.handleIncomingSnapshot(snapshot);
-            const msg: UdpMsg = { type: 'snapshot', snapshot };
-            for (const [peerId, ctrlConn] of this.peerCtrlConns.entries()) {
-              const udpConn = this.peerUdpConns.get(peerId);
-              if (udpConn && udpConn.open) {
-                udpConn.send(msg);
-              } else if (ctrlConn.open) {
-                ctrlConn.send(msg);
-              }
-            }
+            this.sendSnapshotToGuests(snapshot);
           }
         );
 
@@ -169,6 +166,22 @@ export class NetworkClient {
         }
       });
     });
+  }
+
+  private sendSnapshotToGuests(full: GameSnapshot): void {
+    const { snapshot, events } = separateEvents(full);
+    const snapshotMsg: UdpMsg = { type: 'snapshot', snapshot };
+    for (const [peerId, ctrlConn] of this.peerCtrlConns.entries()) {
+      const udpConn = this.peerUdpConns.get(peerId);
+      if (udpConn?.open) {
+        udpConn.send(snapshotMsg);
+      } else if (ctrlConn.open) {
+        ctrlConn.send(snapshotMsg);
+      }
+      if (events.length > 0 && ctrlConn.open) {
+        ctrlConn.send({ type: 'events', events } satisfies CtrlMsg);
+      }
+    }
   }
 
   private setupHostPeerListeners(peer: Peer, room: GameRoom): void {
@@ -296,7 +309,9 @@ export class NetworkClient {
             this.startPingLoop();
             resolve({ ok: true, code });
           } else if (msg.type === 'room_state') {
-            this.onRoomState?.(msg.state);
+            this.handleRoomState(msg.state);
+          } else if (msg.type === 'events') {
+            this.onEvents?.(msg.events);
           } else if (msg.type === 'pong') {
             this.pingMs = Math.max(1, Math.round(performance.now() - msg.sentAt));
           } else if (msg.type === 'snapshot') {
@@ -340,7 +355,16 @@ export class NetworkClient {
     this.pingTimer = setInterval(sendPing, 2000);
   }
 
+  private handleRoomState(state: RoomState): void {
+    this.inLobby = state.phase === 'lobby';
+    if (this.inLobby) this.snapshotBuffer = [];
+    this.onRoomState?.(state);
+  }
+
   private handleIncomingSnapshot(snapshot: GameSnapshot): void {
+    // Um snapshot atrasado da partida anterior pode chegar depois da volta ao lobby.
+    if (this.inLobby) return;
+
     // Drop out-of-order UDP snapshots!
     const last = this.snapshotBuffer[this.snapshotBuffer.length - 1];
     if (last && snapshot.tick <= last.snapshot.tick && snapshot.roundNumber === last.snapshot.roundNumber) {
@@ -406,6 +430,12 @@ export class NetworkClient {
   public rematch(): void {
     if (this.isHost && this.hostRoom && this.playerId) {
       this.hostRoom.rematch(this.playerId);
+    }
+  }
+
+  public returnToLobby(): void {
+    if (this.isHost && this.hostRoom && this.playerId) {
+      this.hostRoom.requestReturnToLobby(this.playerId);
     }
   }
 

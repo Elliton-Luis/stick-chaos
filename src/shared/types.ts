@@ -158,6 +158,14 @@ export type GameEvent =
   | { type: 'sudden_death' }
   | { type: 'parry'; x: number; y: number; playerId: string; attackerId: string };
 
+export interface MatchAward {
+  id: 'most_kills' | 'most_damage' | 'most_parries' | 'most_falls';
+  title: string;
+  playerId: string;
+  playerName: string;
+  value: number;
+}
+
 export interface GameSnapshot {
   tick: number;
   timestamp: number;
@@ -181,6 +189,7 @@ export interface GameSnapshot {
   platforms: PlatformSnapshot[];
   ragdolls: RagdollSnapshot[];
   events: GameEvent[];
+  awards: MatchAward[]; // vazio fora de match_end
 }
 
 // Socket.IO event contracts
