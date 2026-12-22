@@ -718,23 +718,28 @@ describe('Proteção contra gelo', () => {
 });
 
 describe('Aparo — bots', () => {
-  it('comp. 20: o bot sob ataque não defende nem apara', () => {
+  // p1 (500) atira no bot (632). O contrato 07 revogou o comportamento 20 do contrato 02.
+  it.each([
+    { roll: 0.1, parries: 1, hp: 100 },
+    { roll: 0.5, parries: 0, hp: 81 },
+  ])('contrato 07, comp. 12 e 13: com sorteio $roll, o bot sob tiro apara $parries vez', ({ roll, parries, hp }) => {
+    vi.spyOn(Math, 'random').mockReturnValue(roll);
     const room = new GameRoom('TEST', 'p1', () => {}, () => {});
     room.addPlayer('p1', 'Alice');
     const bot = room.addBot()!;
+    room.setPreferredMap('classic');
     room.startGame('p1');
     room.stopLoop();
     while (room.phase === 'countdown') room.step(DT);
-    const events: GameEvent[] = [];
+    Object.assign(player(room, 'p1'), { weapon: 'pistol', ammo: 12 });
+    const positions = { p1: 500, [bot.id]: 632 };
+    input(room, 'p1', { attack: true });
+    const events = tick(room, positions);
+    input(room, 'p1', {});
 
-    for (let i = 0; i < 40; i++) {
-      input(room, 'p1', { attack: i % 4 === 0 });
-      events.push(...tick(room, { p1: 600, [bot.id]: 632 }));
-      bot.hp = GAME_CONFIG.MAX_HP;
-    }
+    events.push(...tick(room, positions, 20));
 
-    expect(bot.blocking).toBe(false);
-    expect(bot.parryWindowMs).toBe(0);
-    expect(ofType(events, 'parry').filter((e) => 'playerId' in e && e.playerId === bot.id)).toHaveLength(0);
+    expect(ofType(events, 'parry').filter((e) => 'playerId' in e && e.playerId === bot.id)).toHaveLength(parries);
+    expect(bot.hp).toBe(hp);
   });
 });

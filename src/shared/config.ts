@@ -78,6 +78,14 @@ export const GAME_CONFIG = {
   WEAPON_RAIN_MAX_X: 1180,
   WEAPON_RAIN_Y: -20,
 
+  // Bots
+  BOT_BLOCK_CHANCE: 0.35,
+  BOT_REACTION_MS: 110,
+  BOT_BLOCK_HOLD_MS: 250,
+  BOT_BLOCK_DECISION_MS: 400,
+  BOT_BLOCK_MAX_HOLD_MS: 1200,
+  BOT_LAVA_ALERT_DISTANCE: 170,
+
   // Player palette (up to 8 distinct vibrant colors)
   PLAYER_COLORS: [
     '#FF4757', // Crimson Red

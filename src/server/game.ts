@@ -21,6 +21,7 @@ import { decayParryTimers, updateParryWindow } from './parry.js';
 import { getRoundRules, pickRoundModifier, type RoundRules } from '../shared/modifiers.js';
 import { pickDropPosition } from './weapon-drop.js';
 import { FALL_CAUSES, MatchStats } from './match-stats.js';
+import { createBotMemory, decideBotInput, type BotMemory, type BotView } from './bot-brain.js';
 
 interface WeaponPickup {
   id: string;
@@ -60,6 +61,7 @@ export class GameRoom {
   private latchedActions: Map<string, { jump: boolean; attack: boolean; pickup: boolean; throwWeapon: boolean }> = new Map();
   private lastAckSeq: Map<string, number> = new Map();
   private pickups: Map<string, WeaponPickup> = new Map();
+  private botMemories: Map<string, BotMemory> = new Map();
 
   private physics = new PhysicsWorld();
   // A contagem fecha em match_end: a câmera lenta final não conta.
@@ -195,6 +197,7 @@ export class GameRoom {
     this.inputs.delete(id);
     this.latchedActions.delete(id);
     this.lastAckSeq.delete(id);
+    this.botMemories.delete(id);
 
     // Reassign host if needed (prefer human players)
     if (this.hostId === id) {
@@ -358,6 +361,7 @@ export class GameRoom {
     this.physics.loadMap(mapDef, this.gravityScale);
     this.combat.reset(rules);
     this.pickups.clear();
+    this.botMemories.clear();
     this.pendingEvents = [];
 
     this.lavaY = mapDef.hasLava ? (mapDef.lavaStartY ?? 700) : null;
@@ -497,7 +501,7 @@ export class GameRoom {
     // 1. Update Bot AI inputs
     for (const p of this.players.values()) {
       if (p.isBot && p.alive) {
-        this.updateBotInput(p, now);
+        this.updateBotInput(p, dtMs, now);
       }
     }
 
@@ -1018,103 +1022,36 @@ export class GameRoom {
     });
   }
 
-  private updateBotInput(bot: ServerPlayer, now: number): void {
+  private updateBotInput(bot: ServerPlayer, dtMs: number, now: number): void {
     if (!bot.body) return;
-    const pos = bot.body.position;
-    const input: PlayerInput = { ...DEFAULT_INPUT };
-
-    // Find nearest living enemy
-    let nearestEnemy: ServerPlayer | null = null;
-    let enemyDist = Infinity;
-    for (const other of this.players.values()) {
-      if (other.id === bot.id || !other.alive || !other.body) continue;
-      const d = Math.hypot(other.body.position.x - pos.x, other.body.position.y - pos.y);
-      if (d < enemyDist) {
-        enemyDist = d;
-        nearestEnemy = other;
-      }
+    let memory = this.botMemories.get(bot.id);
+    if (!memory) {
+      memory = createBotMemory();
+      this.botMemories.set(bot.id, memory);
     }
+    this.inputs.set(bot.id, decideBotInput(this.buildBotView(bot, dtMs, now), memory, DEFAULT_INPUT));
+  }
 
-    // Find nearest weapon if unarmed or out of ammo
-    let targetX = GAME_CONFIG.WORLD_WIDTH / 2;
-    let targetY = GAME_CONFIG.WORLD_HEIGHT / 2 - 80;
-    const needsWeapon = bot.weapon === 'fists' || bot.ammo === 0;
-
-    let nearestPickup: WeaponPickup | null = null;
-    if (needsWeapon && this.pickups.size > 0) {
-      let bestD = Infinity;
-      for (const pk of this.pickups.values()) {
-        const d = Math.hypot(pk.body.position.x - pos.x, pk.body.position.y - pos.y);
-        if (d < bestD) {
-          bestD = d;
-          nearestPickup = pk;
-        }
-      }
-    }
-
-    if (nearestPickup && Math.hypot(nearestPickup.body.position.x - pos.x, nearestPickup.body.position.y - pos.y) < 380) {
-      targetX = nearestPickup.body.position.x;
-      targetY = nearestPickup.body.position.y;
-      if (Math.hypot(targetX - pos.x, targetY - pos.y) < this.getPickupRadius() - 6) {
-        input.pickup = true;
-      }
-    } else if (nearestEnemy && nearestEnemy.body) {
-      targetX = nearestEnemy.body.position.x;
-      targetY = nearestEnemy.body.position.y;
-    }
-
-    // Avoid lava!
-    if (this.lavaY !== null && pos.y > this.lavaY - 130) {
-      input.jump = true;
-      targetY = 180;
-    }
-
-    // Stay near arena center if close to edges
-    if (pos.x < 160) {
-      input.right = true;
-      if (bot.grounded) input.jump = true;
-    } else if (pos.x > GAME_CONFIG.WORLD_WIDTH - 160) {
-      input.left = true;
-      if (bot.grounded) input.jump = true;
-    } else {
-      const dx = targetX - pos.x;
-      const desiredDist = WEAPONS[bot.weapon].category === 'ranged' ? 190 : 38;
-      if (Math.abs(dx) > desiredDist) {
-        if (dx > 0) input.right = true;
-        else input.left = true;
-      } else if (WEAPONS[bot.weapon].category === 'ranged' && Math.abs(dx) < 90) {
-        if (dx > 0) input.left = true;
-        else input.right = true;
-      }
-
-      if (targetY < pos.y - 55 && bot.grounded && Math.random() < 0.08) {
-        input.jump = true;
-      }
-      // Random hop to cross gaps
-      if (bot.grounded && Math.random() < 0.02) {
-        input.jump = true;
-      }
-    }
-
-    // Aim and shoot/attack at enemy
-    if (nearestEnemy && nearestEnemy.body) {
-      const aimX = nearestEnemy.body.position.x - pos.x;
-      const aimY = nearestEnemy.body.position.y - pos.y;
-      const jitter = (Math.sin(now * 0.005 + bot.id.length) * 0.08);
-      input.aimAngle = Math.atan2(aimY, aimX) + jitter;
-
-      if (bot.weapon !== 'fists' && bot.ammo === 0) {
-        input.throwWeapon = true;
-      } else {
-        const wDef = WEAPONS[bot.weapon];
-        const attackRange = wDef.category === 'melee' ? (wDef.meleeRange ?? 55) + 22 : 580;
-        if (enemyDist <= attackRange) {
-          input.attack = wDef.automatic ? true : Math.random() < 0.14;
-        }
-      }
-    }
-
-    this.inputs.set(bot.id, input);
+  private buildBotView(bot: ServerPlayer, dtMs: number, now: number): BotView {
+    const platforms = Array.from(this.physics.platforms.values()).filter((plat) => !plat.collapsed);
+    return {
+      self: bot,
+      enemies: Array.from(this.players.values()).filter((p) => p.id !== bot.id && p.alive && p.body),
+      pickups: Array.from(this.pickups.values(), (pk) => pk.body.position),
+      platforms: platforms.map(({ def, body }) => ({
+        id: def.id,
+        left: body.bounds.min.x,
+        right: body.bounds.max.x,
+        top: body.bounds.min.y,
+      })),
+      projectiles: this.combat.projectiles,
+      lavaY: this.lavaY,
+      bodyScale: this.rules.bodyScale,
+      gravityScale: this.gravityScale,
+      pickupRadius: this.getPickupRadius(),
+      now,
+      dtMs,
+    };
   }
 
   public getRoomState(): RoomState {
