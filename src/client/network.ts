@@ -60,6 +60,8 @@ export class NetworkClient {
   public playerId: string | null = null;
   public roomCode: string | null = null;
   public isHost = false;
+  public isLocal = false;
+  public localPlayer2Id: string | null = null;
   public connected = true;
   public pingMs = 0;
 
@@ -102,9 +104,80 @@ export class NetworkClient {
     this.roomCode = null;
     this.playerId = null;
     this.isHost = false;
+    this.isLocal = false;
+    this.localPlayer2Id = null;
     this.pingMs = 0;
     this.snapshotBuffer = [];
     this.inLobby = false;
+  }
+
+  public createLocalRoom(name: string): { ok: boolean; code: string } {
+    this.cleanup();
+
+    const code = 'LOCAL';
+    const p1Id = 'local_p1';
+
+    this.isHost = true;
+    this.isLocal = true;
+    this.roomCode = code;
+    this.playerId = p1Id;
+    this.pingMs = 0;
+
+    const room = new GameRoom(
+      code,
+      p1Id,
+      (state) => {
+        this.handleRoomState(state);
+      },
+      (snapshot) => {
+        this.handleIncomingSnapshot(snapshot);
+      }
+    );
+
+    this.hostRoom = room;
+    const savedColor = localStorage.getItem('stick_chaos_color') ?? undefined;
+    room.addPlayer(p1Id, name, false, savedColor);
+    return { ok: true, code };
+  }
+
+  public addLocalPlayer2(name?: string, color?: string): { ok: boolean; error?: string } {
+    if (!this.isLocal || !this.hostRoom) {
+      return { ok: false, error: 'Disponível apenas no Modo Local.' };
+    }
+    if (this.localPlayer2Id) {
+      return { ok: false, error: 'Jogador 2 já está na sala.' };
+    }
+    if (this.hostRoom.phase !== 'lobby') {
+      return { ok: false, error: 'A partida já começou.' };
+    }
+    const p2Id = 'local_p2';
+    const p2Name = name ?? localStorage.getItem('stick_chaos_p2_name') ?? 'Jogador 2';
+    const p2Color = color ?? localStorage.getItem('stick_chaos_p2_color') ?? undefined;
+    const added = this.hostRoom.addPlayer(p2Id, p2Name, false, p2Color);
+    if (!added) {
+      return { ok: false, error: 'Sala cheia (máximo 8 jogadores).' };
+    }
+    this.localPlayer2Id = p2Id;
+    return { ok: true };
+  }
+
+  public updateLocalPlayerProfile(playerId: string, updates: { name?: string; color?: string }): void {
+    if (!this.isLocal || !this.hostRoom) return;
+    this.hostRoom.updatePlayerProfile(playerId, updates);
+    if (playerId === this.playerId) {
+      if (updates.name !== undefined) localStorage.setItem('stick_chaos_name', updates.name.trim().slice(0, 16) || 'Stickman');
+      if (updates.color !== undefined) localStorage.setItem('stick_chaos_color', updates.color);
+    } else if (playerId === this.localPlayer2Id) {
+      if (updates.name !== undefined) localStorage.setItem('stick_chaos_p2_name', updates.name.trim().slice(0, 16) || 'Jogador 2');
+      if (updates.color !== undefined) localStorage.setItem('stick_chaos_p2_color', updates.color);
+    }
+  }
+
+  public removeLocalPlayer2(): void {
+    if (!this.isLocal || !this.hostRoom || !this.localPlayer2Id) return;
+    if (this.hostRoom.phase !== 'lobby') return;
+    this.hostRoom.removePlayer(this.localPlayer2Id);
+    this.localPlayer2Id = null;
   }
 
   public createRoom(name: string): Promise<{ ok: boolean; code?: string; error?: string }> {
@@ -450,6 +523,12 @@ export class NetworkClient {
       this.hostUdpConn.send(msg);
     } else if (this.hostCtrlConn?.open) {
       this.hostCtrlConn.send(msg);
+    }
+  }
+
+  public sendPlayer2Input(input: PlayerInput): void {
+    if (this.isLocal && this.hostRoom && this.localPlayer2Id) {
+      this.hostRoom.setInput(this.localPlayer2Id, input);
     }
   }
 

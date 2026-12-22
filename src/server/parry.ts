@@ -42,7 +42,8 @@ export function parryProjectile(
     playerId: parrier.id,
     attackerId: projectile.ownerId,
   });
-  reflectVelocity(projectile, shooter);
+  // A cobra atinge o próprio dono: mirar nele a faria seguir em frente.
+  reflectVelocity(projectile, shooter === parrier ? null : shooter);
   projectile.ownerId = parrier.id;
   projectile.lifeMs = projectile.maxLifeMs;
 }

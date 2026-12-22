@@ -74,6 +74,8 @@ export class GameRoom {
   private suddenDeathStarted = false;
   private slowMotionLeftMs = 0;
   private finalKill: GameSnapshot['finalKill'] = null;
+  private windX = 0;
+  private windElapsedMs = 0;
   private roundWinnerId: string | null = null;
   private roundWinnerName: string | null = null;
   private matchWinnerId: string | null = null;
@@ -105,13 +107,15 @@ export class GameRoom {
     return getRoundRules(this.modifier);
   }
 
-  public addPlayer(id: string, name: string, isBot = false): ServerPlayer | null {
+  public addPlayer(id: string, name: string, isBot = false, customColor?: string): ServerPlayer | null {
     if (this.players.size >= GAME_CONFIG.MAX_PLAYERS) return null;
 
     const usedColors = new Set(Array.from(this.players.values()).map((p) => p.color));
     const color =
-      GAME_CONFIG.PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
-      GAME_CONFIG.PLAYER_COLORS[this.players.size % GAME_CONFIG.PLAYER_COLORS.length];
+      customColor && /^#[0-9a-fA-F]{6}$/.test(customColor)
+        ? customColor
+        : GAME_CONFIG.PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
+          GAME_CONFIG.PLAYER_COLORS[this.players.size % GAME_CONFIG.PLAYER_COLORS.length];
 
     const cleanName = name.trim().slice(0, 16) || 'Stickman';
 
@@ -225,6 +229,20 @@ export class GameRoom {
     const p = this.players.get(playerId);
     if (!p) return;
     p.ready = !p.ready;
+    this.broadcastRoomState();
+  }
+
+  public updatePlayerProfile(playerId: string, updates: { name?: string; color?: string }): void {
+    if (this.phase !== 'lobby') return;
+    const p = this.players.get(playerId);
+    if (!p) return;
+
+    if (updates.name !== undefined) {
+      p.name = updates.name.trim().slice(0, 16) || 'Stickman';
+    }
+    if (updates.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(updates.color)) {
+      p.color = updates.color;
+    }
     this.broadcastRoomState();
   }
 
@@ -347,6 +365,8 @@ export class GameRoom {
     this.suddenDeathStarted = false;
     this.finalKill = null;
     this.slowMotionLeftMs = 0;
+    this.windX = 0;
+    this.windElapsedMs = 0;
     this.roundWinnerId = null;
     this.roundWinnerName = null;
     this.weaponDropTimerMs = rules.firstDropMs;
@@ -451,7 +471,8 @@ export class GameRoom {
       const simDtMs = this.consumeSlowMotion(dtMs);
       this.physics.step(simDtMs);
       for (const p of this.players.values()) decayParryTimers(p, simDtMs);
-      this.combat.updateProjectiles(simDtMs, this.players, this.physics, this.pendingEvents, now);
+      this.advanceWind(simDtMs, mapDef);
+      this.combat.updateProjectiles(simDtMs, this.players, this.physics, this.pendingEvents, now, this.windX);
       if (this.phaseTimerMs <= 0) {
         this.startNextRound(false);
       }
@@ -465,7 +486,8 @@ export class GameRoom {
       this.physics.step(simDtMs);
       if (wasSlowMotion) {
         for (const p of this.players.values()) decayParryTimers(p, simDtMs);
-        this.combat.updateProjectiles(simDtMs, this.players, this.physics, this.pendingEvents, now);
+        this.advanceWind(simDtMs, mapDef);
+        this.combat.updateProjectiles(simDtMs, this.players, this.physics, this.pendingEvents, now, this.windX);
       }
       return;
     }
@@ -507,10 +529,22 @@ export class GameRoom {
     this.physics.step(dtMs);
 
     // 4. Update projectiles & combat
-    this.combat.updateProjectiles(dtMs, this.players, this.physics, this.pendingEvents, now);
+    this.combat.updateProjectiles(dtMs, this.players, this.physics, this.pendingEvents, now, this.windX);
 
-    // 5. Update map hazards (Volcano rising lava & sudden death)
+    // 5. Update map hazards (rising lava, sudden death, wind gusts, conveyor pickups)
     this.advanceLava(dtMs, mapDef);
+
+    this.advanceWind(dtMs, mapDef);
+
+    for (const pk of this.pickups.values()) {
+      const standPlat = this.physics.getStandingPlatform(pk.body);
+      if (standPlat && standPlat.def.type === 'conveyor' && standPlat.def.conveyorSpeed) {
+        Matter.Body.setVelocity(pk.body, {
+          x: standPlat.def.conveyorSpeed * 0.65,
+          y: pk.body.velocity.y,
+        });
+      }
+    }
 
     // 6. Weapon drop spawner
     this.weaponDropTimerMs -= dtMs;
@@ -604,6 +638,17 @@ export class GameRoom {
     const riseSpeed = this.suddenDeathStarted ? GAME_CONFIG.SUDDEN_DEATH_LAVA_SPEED : (mapDef.lavaRiseSpeed ?? 16);
     const minY = this.suddenDeathStarted ? GAME_CONFIG.SUDDEN_DEATH_LAVA_MIN_Y : (mapDef.lavaMinY ?? 260);
     this.lavaY = Math.max(minY, this.lavaY - (riseSpeed * dtMs) / 1000);
+  }
+
+  private advanceWind(dtMs: number, mapDef: (typeof MAPS)[MapId]): void {
+    if (!mapDef.hasWind) {
+      this.windX = 0;
+      return;
+    }
+    this.windElapsedMs += dtMs;
+    const cycle = mapDef.windCycleSec ?? 8;
+    const maxForce = mapDef.windMaxForce ?? 0.24;
+    this.windX = Math.sin((this.windElapsedMs / 1000) * ((2 * Math.PI) / cycle)) * maxForce;
   }
 
   // Arredonda para a soma dos passos fracionários não atrasar o início em um passo.
@@ -758,6 +803,14 @@ export class GameRoom {
       if (Math.abs(nextVx) < 0.08) nextVx = 0;
     }
 
+    const stepScale = dtMs / (1000 / 60);
+    if (standingPlat && standingPlat.def.type === 'conveyor' && standingPlat.def.conveyorSpeed) {
+      nextVx += standingPlat.def.conveyorSpeed * 0.28 * stepScale;
+    }
+    if (this.windX !== 0) {
+      nextVx += this.windX * (p.grounded ? 0.65 : 1.0) * stepScale;
+    }
+
     let nextVy = body.velocity.y;
 
     // Wall slide: slows falling when pressing against a platform side
@@ -846,9 +899,14 @@ export class GameRoom {
       this.combat.throwWeapon(p, this.pendingEvents);
     }
 
-    // Attack (Left click) — Hammer supports HOLD to charge mega-knockback smash!
+    // Attack — Hammer supports HOLD to charge; empty finite-ammo weapons are thrown on press!
     const weaponDef = WEAPONS[p.weapon];
-    if (p.weapon === 'hammer') {
+    if (p.weapon !== 'fists' && weaponDef.ammo !== -1 && p.ammo <= 0) {
+      p.chargeLevel = 0;
+      if (input.attack && !p.prevAttackHeld && !p.blocking) {
+        this.combat.throwWeapon(p, this.pendingEvents);
+      }
+    } else if (p.weapon === 'hammer') {
       if (input.attack && !p.blocking && p.ammo > 0) {
         p.chargeLevel = Math.min(1, p.chargeLevel + dtSec * 0.85);
       } else if (!input.attack && p.prevAttackHeld && p.chargeLevel > 0) {
@@ -1145,6 +1203,7 @@ export class GameRoom {
       suddenDeathInMs: this.phase === 'playing' ? this.getSuddenDeathRemainingMs() : null,
       slowMotion: this.isSlowMotion(),
       finalKill: this.finalKill,
+      windX: this.windX !== 0 ? Math.round(this.windX * 1000) / 1000 : undefined,
       roundWinnerId: this.roundWinnerId,
       roundWinnerName: this.roundWinnerName,
       matchWinnerId: this.matchWinnerId,

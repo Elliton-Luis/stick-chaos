@@ -13,9 +13,22 @@ export type WeaponId =
   | 'frying_pan'
   | 'flamethrower'
   | 'snake_launcher'
+  | 'snake_minigun'
+  | 'grenade_launcher'
+  | 'saw_launcher'
   | 'freeze_ray';
 
-export type MapId = 'classic' | 'volcano' | 'bridge' | 'ice' | 'space' | 'towers' | 'trampoline';
+export type MapId =
+  | 'classic'
+  | 'volcano'
+  | 'bridge'
+  | 'ice'
+  | 'space'
+  | 'towers'
+  | 'trampoline'
+  | 'elevator'
+  | 'wind'
+  | 'conveyor';
 
 export type RoundModifierId = 'low_gravity' | 'hammer_time' | 'one_hp' | 'weapon_rain' | 'giants';
 
@@ -102,6 +115,8 @@ export interface ProjectileSnapshot {
   isFlame?: boolean;
   isSnake?: boolean;
   isFreeze?: boolean;
+  isGrenade?: boolean;
+  isSaw?: boolean;
   isThrownWeapon?: boolean;
   rotation?: number;
 }
@@ -124,11 +139,16 @@ export interface PlatformSnapshot {
   width: number;
   height: number;
   angle: number;
-  type: 'solid' | 'ice' | 'bridge' | 'wall' | 'bounce';
+  type: 'solid' | 'ice' | 'bridge' | 'wall' | 'bounce' | 'conveyor';
   hp?: number;
   maxHp?: number;
   collapsed?: boolean;
   frozen?: boolean;
+  conveyorSpeed?: number;
+  moveAxis?: 'x' | 'y';
+  moveRange?: number;
+  originX?: number;
+  originY?: number;
 }
 
 export interface RagdollLimbSnapshot {
@@ -179,6 +199,7 @@ export interface GameSnapshot {
   suddenDeathInMs: number | null; // only while playing
   slowMotion: boolean;
   finalKill: { x: number; y: number } | null;
+  windX?: number; // active for wind map
   roundWinnerId: string | null;
   roundWinnerName: string | null;
   matchWinnerId: string | null;

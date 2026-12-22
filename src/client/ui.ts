@@ -7,9 +7,12 @@ import type { KillFeedItem } from './renderer.js';
 
 export interface UIHandlers {
   onCreateRoom: (name: string) => void;
+  onCreateLocalRoom: (name: string) => void;
   onJoinRoom: (code: string, name: string) => void;
   onLeaveRoom: () => void;
   onToggleReady: () => void;
+  onToggleLocalPlayer2: () => void;
+  onUpdateLocalProfile: (playerId: string, updates: { name?: string; color?: string }) => void;
   onStartGame: () => void;
   onAddBot: () => void;
   onRemoveBot: () => void;
@@ -32,12 +35,17 @@ export class UIController {
   private connStatus = document.getElementById('conn-status')!;
 
   private lobbyCode = document.getElementById('lobby-code')!;
+  private lobbyCodeLabel = document.getElementById('lobby-code-label')!;
+  private btnCopyCode = document.getElementById('btn-copy-code') as HTMLButtonElement;
   private lobbyPlayers = document.getElementById('lobby-players')!;
   private lobbyError = document.getElementById('lobby-error')!;
   private btnReady = document.getElementById('btn-ready') as HTMLButtonElement;
   private btnStart = document.getElementById('btn-start') as HTMLButtonElement;
   private btnAddBot = document.getElementById('btn-add-bot') as HTMLButtonElement;
   private btnRemoveBot = document.getElementById('btn-remove-bot') as HTMLButtonElement;
+  private localP2Controls = document.getElementById('local-p2-controls')!;
+  private btnToggleP2 = document.getElementById('btn-toggle-p2') as HTMLButtonElement;
+  private localP2Hint = document.getElementById('local-p2-hint')!;
   private mapSelect = document.getElementById('map-select') as HTMLSelectElement;
   private hostControls = document.getElementById('host-controls')!;
 
@@ -47,6 +55,10 @@ export class UIController {
   private hudWeapon = document.getElementById('hud-weapon')!;
   private hudAmmo = document.getElementById('hud-ammo')!;
   private hudStaminaBar = document.getElementById('hud-stamina-bar')!;
+  private hudP2Panel = document.getElementById('hud-p2-panel')!;
+  private hudP2Weapon = document.getElementById('hud-p2-weapon')!;
+  private hudP2Ammo = document.getElementById('hud-p2-ammo')!;
+  private hudP2StaminaBar = document.getElementById('hud-p2-stamina-bar')!;
   private hudKillFeed = document.getElementById('hud-killfeed')!;
   private btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
 
@@ -72,6 +84,11 @@ export class UIController {
     document.getElementById('btn-create')!.addEventListener('click', () => {
       const name = this.getPlayerName();
       this.handlers.onCreateRoom(name);
+    });
+
+    document.getElementById('btn-local')!.addEventListener('click', () => {
+      const name = this.getPlayerName();
+      this.handlers.onCreateLocalRoom(name);
     });
 
     document.getElementById('btn-join')!.addEventListener('click', () => {
@@ -111,6 +128,7 @@ export class UIController {
     });
 
     this.btnReady.addEventListener('click', () => this.handlers.onToggleReady());
+    this.btnToggleP2.addEventListener('click', () => this.handlers.onToggleLocalPlayer2());
     this.btnStart.addEventListener('click', () => this.handlers.onStartGame());
     this.btnAddBot.addEventListener('click', () => this.handlers.onAddBot());
     this.btnRemoveBot.addEventListener('click', () => this.handlers.onRemoveBot());
@@ -162,7 +180,11 @@ export class UIController {
     this.matchEndOverlay.classList.add('hidden');
   }
 
-  public updateRoomState(state: RoomState, localPlayerId: string | null): void {
+  public updateRoomState(
+    state: RoomState,
+    localPlayerId: string | null,
+    localPlayer2Id: string | null = null
+  ): void {
     this.clearMenuError();
 
     if (state.phase === 'lobby') {
@@ -172,10 +194,21 @@ export class UIController {
       this.banner.classList.add('hidden');
       this.matchEndOverlay.classList.add('hidden');
 
+      const isLocal = state.code === 'LOCAL';
+      this.lobbyCodeLabel.textContent = isLocal ? 'Modo de Jogo' : 'Código da Sala';
       this.lobbyCode.textContent = state.code;
+      this.btnCopyCode.classList.toggle('hidden', isLocal);
+
       const isHost = state.hostId === localPlayerId;
       this.hostControls.classList.toggle('hidden', !isHost);
       this.btnStart.classList.toggle('hidden', !isHost);
+      this.btnReady.classList.toggle('hidden', isLocal);
+      this.localP2Controls.classList.toggle('hidden', !isLocal);
+
+      const hasP2 = Boolean(localPlayer2Id && state.players.some((p) => p.id === localPlayer2Id));
+      this.btnToggleP2.textContent = hasP2 ? '- Remover Jogador 2' : '+ Jogador 2 (Mesmo Teclado)';
+      this.btnToggleP2.disabled = !hasP2 && state.players.length >= 8;
+      this.localP2Hint.classList.toggle('hidden', !hasP2);
 
       const me = state.players.find((p) => p.id === localPlayerId);
       this.btnReady.textContent = me?.ready ? '✓ Pronto' : 'Marcar Pronto';
@@ -186,17 +219,45 @@ export class UIController {
       this.btnAddBot.disabled = state.players.length >= 8;
 
       this.lobbyPlayers.innerHTML = state.players
-        .map(
-          (p) => `
+        .map((p) => {
+          if (isLocal) {
+            return `
+          <div class="player-row">
+            <input type="color" class="inline-color-input" data-player-id="${this.escapeHtml(p.id)}" value="${this.escapeHtml(p.color)}" title="Escolher cor" />
+            <input type="text" class="inline-name-input" data-player-id="${this.escapeHtml(p.id)}" maxlength="16" value="${this.escapeHtml(p.name)}" placeholder="Nome" />
+            ${p.id === localPlayerId ? '<span class="badge host">J1</span>' : ''}
+            ${p.id === localPlayer2Id ? '<span class="badge host">J2</span>' : ''}
+            ${p.isBot ? '<span class="badge bot">BOT</span>' : ''}
+          </div>`;
+          }
+          return `
           <div class="player-row">
             <span class="color-dot" style="background:${p.color}"></span>
             <span class="player-name">${this.escapeHtml(p.name)}</span>
             ${p.isHost ? '<span class="badge host">HOST</span>' : ''}
             ${p.isBot ? '<span class="badge bot">BOT</span>' : ''}
             <span class="badge ${p.ready ? 'ready' : 'waiting'}">${p.ready ? 'PRONTO' : '...'}</span>
-          </div>`
-        )
+          </div>`;
+        })
         .join('');
+
+      if (isLocal) {
+        this.lobbyPlayers.querySelectorAll<HTMLInputElement>('.inline-color-input').forEach((el) => {
+          el.addEventListener('change', () => {
+            const pid = el.dataset.playerId;
+            if (pid) this.handlers.onUpdateLocalProfile(pid, { color: el.value });
+          });
+        });
+        this.lobbyPlayers.querySelectorAll<HTMLInputElement>('.inline-name-input').forEach((el) => {
+          el.addEventListener('change', () => {
+            const pid = el.dataset.playerId;
+            if (pid) this.handlers.onUpdateLocalProfile(pid, { name: el.value });
+          });
+          el.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') el.blur();
+          });
+        });
+      }
     } else {
       this.menuScreen.classList.add('hidden');
       this.lobbyScreen.classList.add('hidden');
@@ -210,10 +271,18 @@ export class UIController {
     isHost: boolean,
     killFeed: KillFeedItem[],
     pingMs = 0,
-    isP2PHost = false
+    isP2PHost = false,
+    isLocal = false,
+    localPlayer2Id: string | null = null
   ): void {
     const mapDef = MAPS[snapshot.mapId];
-    const pingText = isP2PHost ? ' · HOST 0ms' : pingMs > 0 ? ` · UDP ${pingMs}ms` : '';
+    const pingText = isLocal
+      ? ' · LOCAL 0ms'
+      : isP2PHost
+        ? ' · HOST 0ms'
+        : pingMs > 0
+          ? ` · UDP ${pingMs}ms`
+          : '';
     const modifier = snapshot.modifier ? ROUND_MODIFIERS[snapshot.modifier] : null;
     const modifierText = modifier ? ` · ${modifier.name}` : '';
     this.hudMap.textContent = `Rodada ${snapshot.roundNumber} · ${mapDef.name}${modifierText}${pingText}`;
@@ -235,10 +304,29 @@ export class UIController {
     const me = snapshot.players.find((p) => p.id === localPlayerId);
     if (me) {
       const wDef = WEAPONS[me.weapon];
-      this.hudWeapon.textContent = wDef.name;
+      this.hudWeapon.textContent = localPlayer2Id ? `J1: ${wDef.name}` : wDef.name;
       this.hudAmmo.textContent =
-        wDef.ammo === -1 ? '∞' : me.ammo > 0 ? `${me.ammo} / ${me.maxAmmo}` : 'VAZIA (Q arremessa)';
+        wDef.ammo === -1
+          ? '∞'
+          : me.ammo > 0
+            ? `${me.ammo} / ${me.maxAmmo}`
+            : localPlayer2Id
+              ? 'VAZIA (F lança)'
+              : 'VAZIA (Clique/Q lança)';
       this.hudStaminaBar.style.width = `${Math.max(0, Math.min(100, me.blockStamina))}%`;
+    }
+
+    // Local player 2 weapon & stamina (2P couch mode)
+    const p2 = localPlayer2Id ? snapshot.players.find((p) => p.id === localPlayer2Id) : undefined;
+    if (p2) {
+      this.hudP2Panel.classList.remove('hidden');
+      const wDef2 = WEAPONS[p2.weapon];
+      this.hudP2Weapon.textContent = `J2: ${wDef2.name}`;
+      this.hudP2Ammo.textContent =
+        wDef2.ammo === -1 ? '∞' : p2.ammo > 0 ? `${p2.ammo} / ${p2.maxAmmo}` : 'VAZIA (Num 1 lança)';
+      this.hudP2StaminaBar.style.width = `${Math.max(0, Math.min(100, p2.blockStamina))}%`;
+    } else {
+      this.hudP2Panel.classList.add('hidden');
     }
 
     // Kill feed

@@ -22,9 +22,9 @@ const PICK: Record<RoundModifierId, number> = {
 const ROLL = 0; // menor que 0.4: rodada maluca
 const NO_ROLL = 0.9;
 
-// 0.1 faz o sorteio de armas dar 'pistol', e nunca 'hammer'.
+// 0.05 faz o sorteio de armas dar 'pistol', e nunca 'hammer'.
 beforeEach(() => {
-  vi.spyOn(Math, 'random').mockReturnValue(0.1);
+  vi.spyOn(Math, 'random').mockReturnValue(0.05);
 });
 
 afterEach(() => {
@@ -33,8 +33,8 @@ afterEach(() => {
 
 const sequence = (...values: number[]) => vi.fn(() => values.shift() ?? NO_ROLL);
 
-// O mapa seguinte a 'trampoline' é 'classic': a rodada 2 acontece no 'classic'.
-function startMatch(random: () => number, map: MapId = 'trampoline', playerCount = 2) {
+// O mapa seguinte a 'conveyor' é 'classic': a rodada 2 acontece no 'classic'.
+function startMatch(random: () => number, map: MapId = 'conveyor', playerCount = 2) {
   const room = new GameRoom('TEST', 'p1', () => {}, () => {}, random);
   for (let i = 1; i <= playerCount; i++) room.addPlayer(`p${i}`, `Player${i}`);
   room.setPreferredMap(map);
@@ -67,7 +67,7 @@ function advanceToNextRound(room: GameRoom) {
 }
 
 // Rodada 2 em andamento com a regra pedida (null = rodada normal).
-function startSecondRound(rule: RoundModifierId | null, map: MapId = 'trampoline', playerCount = 2) {
+function startSecondRound(rule: RoundModifierId | null, map: MapId = 'conveyor', playerCount = 2) {
   const random = rule === null ? sequence(NO_ROLL) : sequence(ROLL, PICK[rule]);
   const room = startMatch(random, map, playerCount);
   advanceToNextRound(room);
@@ -253,7 +253,7 @@ describe('Rodadas malucas: efeitos', () => {
   });
 
   it('comp. 9: em one_hp todos têm hp 1 e maxHp 1', () => {
-    const room = startSecondRound('one_hp', 'trampoline', 3);
+    const room = startSecondRound('one_hp', 'conveyor', 3);
 
     const { players } = room.getSnapshot();
 
@@ -363,7 +363,7 @@ describe('Rodadas malucas: efeitos', () => {
       const room = startSecondRound('weapon_rain');
       vi.mocked(Math.random).mockReturnValue(value);
       const x = watchDrops(room, 100).drops[0].x;
-      vi.mocked(Math.random).mockReturnValue(0.1);
+      vi.mocked(Math.random).mockReturnValue(0.05);
       return x;
     };
 
@@ -386,7 +386,7 @@ describe('Rodadas malucas: efeitos', () => {
   });
 
   it('comp. 11: o gigante nasce acima da plataforma, sem ficar preso', () => {
-    const room = startMatch(sequence(ROLL, PICK.giants), 'trampoline', 8);
+    const room = startMatch(sequence(ROLL, PICK.giants), 'conveyor', 8);
     advanceToNextRound(room);
     const { platforms } = room.getSnapshot();
     const stuck = [...room.players.values()].filter((p) =>
@@ -436,10 +436,10 @@ describe('Rodadas malucas: efeitos', () => {
   );
 
   it.each([
-    [null, 'trampoline', 1],
+    [null, 'conveyor', 1],
     [null, 'ice', 0.48],
-    ['low_gravity', 'trampoline', 0.45],
-    ['giants', 'trampoline', 1],
+    ['low_gravity', 'conveyor', 0.45],
+    ['giants', 'conveyor', 1],
   ] as const)('comp. 13: regra %s, mapa anterior %s: gravityScale %s', (rule, map, expected) => {
     const room = startSecondRound(rule, map);
 
