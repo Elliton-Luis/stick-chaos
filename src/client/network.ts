@@ -153,11 +153,13 @@ export class NetworkClient {
     const p2Id = 'local_p2';
     const p2Name = name ?? localStorage.getItem('stick_chaos_p2_name') ?? 'Jogador 2';
     const p2Color = color ?? localStorage.getItem('stick_chaos_p2_color') ?? undefined;
+    // addPlayer avisa a tela na hora: o id precisa estar gravado antes.
+    this.localPlayer2Id = p2Id;
     const added = this.hostRoom.addPlayer(p2Id, p2Name, false, p2Color);
     if (!added) {
+      this.localPlayer2Id = null;
       return { ok: false, error: 'Sala cheia (máximo 8 jogadores).' };
     }
-    this.localPlayer2Id = p2Id;
     return { ok: true };
   }
 
@@ -176,8 +178,9 @@ export class NetworkClient {
   public removeLocalPlayer2(): void {
     if (!this.isLocal || !this.hostRoom || !this.localPlayer2Id) return;
     if (this.hostRoom.phase !== 'lobby') return;
-    this.hostRoom.removePlayer(this.localPlayer2Id);
+    const p2Id = this.localPlayer2Id;
     this.localPlayer2Id = null;
+    this.hostRoom.removePlayer(p2Id);
   }
 
   public createRoom(name: string): Promise<{ ok: boolean; code?: string; error?: string }> {
