@@ -1,5 +1,7 @@
 import type { WeaponId } from '../shared/types.js';
 
+const ALARM_BEEP_DELAYS_MS = [0, 320, 640];
+
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   public muted = false;
@@ -150,6 +152,12 @@ export class SoundEngine {
     } else {
       this.playTone(220, 65, 0.1, 'square', 0.2);
       this.playNoise(0.07, 0.18, 1200, 'lowpass');
+    }
+  }
+
+  public playSuddenDeathAlarm(): void {
+    for (const delayMs of ALARM_BEEP_DELAYS_MS) {
+      setTimeout(() => this.playTone(880, 440, 0.26, 'square', 0.2), delayMs);
     }
   }
 

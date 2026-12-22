@@ -1,3 +1,4 @@
+import { GAME_CONFIG } from '../shared/config.js';
 import { MAPS } from '../shared/maps.js';
 import { WEAPONS } from '../shared/weapons.js';
 import type { GameSnapshot, MapId, RoomState } from '../shared/types.js';
@@ -39,6 +40,7 @@ export class UIController {
   private hostControls = document.getElementById('host-controls')!;
 
   private hudScores = document.getElementById('hud-scores')!;
+  private hudSuddenDeath = document.getElementById('hud-sudden-death')!;
   private hudMap = document.getElementById('hud-map')!;
   private hudWeapon = document.getElementById('hud-weapon')!;
   private hudAmmo = document.getElementById('hud-ammo')!;
@@ -236,13 +238,15 @@ export class UIController {
       .map((item) => `<div class="kf-item" style="border-left-color:${item.color}">${this.escapeHtml(item.text)}</div>`)
       .join('');
 
-    // Phase banners
+    this.updateSuddenDeathWarning(snapshot.suddenDeathInMs);
+
+    // Phase banners (held back while the final kill plays in slow motion)
     if (snapshot.phase === 'countdown') {
       const secs = Math.ceil(snapshot.countdownMs / 1000);
       this.banner.innerHTML = `<div class="banner-title">${mapDef.name}</div><div class="banner-sub">${secs > 0 ? secs : 'LUTE!'}</div>`;
       this.banner.classList.remove('hidden');
       this.matchEndOverlay.classList.add('hidden');
-    } else if (snapshot.phase === 'round_end') {
+    } else if (snapshot.phase === 'round_end' && !snapshot.slowMotion) {
       const label =
         snapshot.roundWinnerName && snapshot.roundWinnerName !== 'Empate'
           ? `${this.escapeHtml(snapshot.roundWinnerName)} venceu a rodada!`
@@ -250,7 +254,7 @@ export class UIController {
       this.banner.innerHTML = `<div class="banner-title">${label}</div><div class="banner-sub">Próxima arena carregando...</div>`;
       this.banner.classList.remove('hidden');
       this.matchEndOverlay.classList.add('hidden');
-    } else if (snapshot.phase === 'match_end') {
+    } else if (snapshot.phase === 'match_end' && !snapshot.slowMotion) {
       this.banner.classList.add('hidden');
       this.matchEndOverlay.classList.remove('hidden');
       this.winnerNameEl.textContent = `🏆 ${snapshot.matchWinnerName ?? 'Vencedor'} venceu a partida!`;
@@ -270,6 +274,16 @@ export class UIController {
       this.banner.classList.add('hidden');
       this.matchEndOverlay.classList.add('hidden');
     }
+  }
+
+  private updateSuddenDeathWarning(remainingMs: number | null): void {
+    const visible = remainingMs !== null && remainingMs <= GAME_CONFIG.SUDDEN_DEATH_WARNING_MS;
+    this.hudSuddenDeath.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    this.hudSuddenDeath.textContent =
+      remainingMs > 0
+        ? `MORTE SÚBITA EM ${Math.ceil(remainingMs / 1000)}`
+        : 'MORTE SÚBITA! A LAVA ESTÁ SUBINDO';
   }
 
   private escapeHtml(str: string): string {

@@ -332,6 +332,17 @@
       margin-left: 4px;
     }
 
+    #hud-sudden-death {
+      background: rgba(13, 17, 29, 0.85);
+      border: 1px solid var(--danger);
+      color: var(--danger);
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 900;
+      text-align: center;
+    }
+
     .hud-right-top {
       display: flex;
       align-items: center;
@@ -531,6 +542,7 @@
   <div id="hud" class="hidden">
     <div class="hud-top">
       <div id="hud-scores"></div>
+      <div id="hud-sudden-death" class="hidden"></div>
       <div class="hud-right-top">
         <div id="hud-map">Rodada 1</div>
         <button id="btn-mute" title="Alternar som">🔊</button>

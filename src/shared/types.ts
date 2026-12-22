@@ -149,7 +149,8 @@ export type GameEvent =
   | { type: 'pickup'; playerId: string; weapon: WeaponId; x: number; y: number }
   | { type: 'throw'; playerId: string; weapon: WeaponId; x: number; y: number }
   | { type: 'bridge_break'; x: number; y: number; width: number }
-  | { type: 'jump'; x: number; y: number; playerId: string };
+  | { type: 'jump'; x: number; y: number; playerId: string }
+  | { type: 'sudden_death' };
 
 export interface GameSnapshot {
   tick: number;
@@ -158,7 +159,10 @@ export interface GameSnapshot {
   mapId: MapId;
   roundNumber: number;
   countdownMs: number;
-  lavaY: number | null; // active for volcano map
+  lavaY: number | null; // volcano map or sudden death
+  suddenDeathInMs: number | null; // only while playing
+  slowMotion: boolean;
+  finalKill: { x: number; y: number } | null;
   roundWinnerId: string | null;
   roundWinnerName: string | null;
   matchWinnerId: string | null;

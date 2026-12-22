@@ -12,6 +12,7 @@ import type {
   WeaponPickupSnapshot,
 } from '../shared/types.js';
 import type { SoundEngine } from './audio.js';
+import { ArenaCamera } from './camera.js';
 
 interface Particle {
   x: number;
@@ -63,6 +64,7 @@ export class GameRenderer {
   public killFeed: KillFeedItem[] = [];
 
   private shakeIntensity = 0;
+  private camera = new ArenaCamera();
   private animTime = 0;
   private runCycles: Map<string, number> = new Map();
 
@@ -231,6 +233,11 @@ export class GameRenderer {
           this.sound.playJump();
           this.spawnBurst(ev.x, ev.y, 5, '#dfe6e9', 2.6);
           break;
+
+        case 'sudden_death':
+          this.sound.playSuddenDeathAlarm();
+          this.addShake(14);
+          break;
       }
     }
   }
@@ -296,6 +303,7 @@ export class GameRenderer {
     ctx.fillRect(0, 0, screenW, screenH);
 
     if (!snapshot) {
+      this.camera.reset();
       ctx.restore();
       return;
     }
@@ -313,6 +321,10 @@ export class GameRenderer {
     ctx.beginPath();
     ctx.rect(0, 0, GAME_CONFIG.WORLD_WIDTH, GAME_CONFIG.WORLD_HEIGHT);
     ctx.clip();
+
+    this.camera.update(snapshot, dtSec);
+    ctx.save();
+    this.camera.apply(ctx);
 
     // 1. Background gradient + subtle grid
     const grad = ctx.createLinearGradient(0, 0, 0, GAME_CONFIG.WORLD_HEIGHT);
@@ -360,6 +372,7 @@ export class GameRenderer {
 
     // 9. Floating damage numbers
     this.drawFloatingTexts(ctx);
+    ctx.restore();
 
     // 10. Subtle arena border
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';

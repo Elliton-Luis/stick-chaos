@@ -61,6 +61,10 @@ export class GameRoom {
   private phaseTimerMs = 0;
   private weaponDropTimerMs = 0;
   private lavaY: number | null = null;
+  private playingElapsedMs = 0;
+  private suddenDeathStarted = false;
+  private slowMotionLeftMs = 0;
+  private finalKill: GameSnapshot['finalKill'] = null;
   private roundWinnerId: string | null = null;
   private roundWinnerName: string | null = null;
   private matchWinnerId: string | null = null;
@@ -281,6 +285,8 @@ export class GameRoom {
   public returnToLobby(): void {
     this.stopLoop();
     this.phase = 'lobby';
+    this.finalKill = null;
+    this.slowMotionLeftMs = 0;
     this.physics.reset();
     this.combat.reset();
     this.pickups.clear();
@@ -305,6 +311,10 @@ export class GameRoom {
     this.pendingEvents = [];
 
     this.lavaY = mapDef.hasLava ? (mapDef.lavaStartY ?? 700) : null;
+    this.playingElapsedMs = 0;
+    this.suddenDeathStarted = false;
+    this.finalKill = null;
+    this.slowMotionLeftMs = 0;
     this.roundWinnerId = null;
     this.roundWinnerName = null;
     this.weaponDropTimerMs = 1500; // First weapon drops quickly!
@@ -399,8 +409,9 @@ export class GameRoom {
 
     if (this.phase === 'round_end') {
       this.phaseTimerMs -= dtMs;
-      this.physics.step(dtMs);
-      this.combat.updateProjectiles(dtMs, this.players, this.physics, this.pendingEvents, now);
+      const simDtMs = this.consumeSlowMotion(dtMs);
+      this.physics.step(simDtMs);
+      this.combat.updateProjectiles(simDtMs, this.players, this.physics, this.pendingEvents, now);
       if (this.phaseTimerMs <= 0) {
         this.startNextRound(false);
       }
@@ -409,7 +420,12 @@ export class GameRoom {
 
     if (this.phase === 'match_end') {
       this.phaseTimerMs -= dtMs;
-      this.physics.step(dtMs);
+      const wasSlowMotion = this.isSlowMotion();
+      const simDtMs = this.consumeSlowMotion(dtMs);
+      this.physics.step(simDtMs);
+      if (wasSlowMotion) {
+        this.combat.updateProjectiles(simDtMs, this.players, this.physics, this.pendingEvents, now);
+      }
       return;
     }
 
@@ -452,12 +468,8 @@ export class GameRoom {
     // 4. Update projectiles & combat
     this.combat.updateProjectiles(dtMs, this.players, this.physics, this.pendingEvents, now);
 
-    // 5. Update map hazards (Volcano rising lava)
-    if (mapDef.hasLava && this.lavaY !== null) {
-      const riseSpeed = mapDef.lavaRiseSpeed ?? 16;
-      const minY = mapDef.lavaMinY ?? 260;
-      this.lavaY = Math.max(minY, this.lavaY - (riseSpeed * dtMs) / 1000);
-    }
+    // 5. Update map hazards (Volcano rising lava & sudden death)
+    this.advanceLava(dtMs, mapDef);
 
     // 6. Weapon drop spawner
     this.weaponDropTimerMs -= dtMs;
@@ -481,6 +493,7 @@ export class GameRoom {
     }
 
     // 7. Check deaths (HP <= 0, kill zone, lava)
+    let lastVictimPosition: GameSnapshot['finalKill'] = null;
     for (const p of this.players.values()) {
       if (!p.alive || !p.body) continue;
       const pos = p.body.position;
@@ -501,6 +514,7 @@ export class GameRoom {
       }
 
       if (cause) {
+        lastVictimPosition = this.clampToArena(pos);
         this.eliminatePlayer(p, cause, now);
       }
     }
@@ -508,6 +522,8 @@ export class GameRoom {
     // 8. Check round win condition
     const alivePlayers = Array.from(this.players.values()).filter((p) => p.alive);
     if (alivePlayers.length <= 1) {
+      this.finalKill = lastVictimPosition;
+      this.slowMotionLeftMs = lastVictimPosition ? GAME_CONFIG.FINAL_KILL_SLOW_MOTION_MS : 0;
       const winner = alivePlayers[0] ?? null;
       if (winner) {
         winner.score += 1;
@@ -531,6 +547,43 @@ export class GameRoom {
       this.phaseTimerMs = GAME_CONFIG.ROUND_END_DELAY_MS;
       this.broadcastRoomState();
     }
+  }
+
+  private advanceLava(dtMs: number, mapDef: (typeof MAPS)[MapId]): void {
+    this.playingElapsedMs += dtMs;
+    if (!this.suddenDeathStarted && this.getSuddenDeathRemainingMs() === 0) {
+      this.suddenDeathStarted = true;
+      this.lavaY ??= GAME_CONFIG.WORLD_HEIGHT;
+      this.pendingEvents.push({ type: 'sudden_death' });
+      return;
+    }
+    if (this.lavaY === null) return;
+
+    const riseSpeed = this.suddenDeathStarted ? GAME_CONFIG.SUDDEN_DEATH_LAVA_SPEED : (mapDef.lavaRiseSpeed ?? 16);
+    const minY = this.suddenDeathStarted ? GAME_CONFIG.SUDDEN_DEATH_LAVA_MIN_Y : (mapDef.lavaMinY ?? 260);
+    this.lavaY = Math.max(minY, this.lavaY - (riseSpeed * dtMs) / 1000);
+  }
+
+  // Arredonda para a soma dos passos fracionários não atrasar o início em um passo.
+  private getSuddenDeathRemainingMs(): number {
+    return Math.max(0, Math.round(GAME_CONFIG.SUDDEN_DEATH_AFTER_MS - this.playingElapsedMs));
+  }
+
+  private isSlowMotion(): boolean {
+    return Math.round(this.slowMotionLeftMs) > 0;
+  }
+
+  private consumeSlowMotion(dtMs: number): number {
+    if (!this.isSlowMotion()) return dtMs;
+    this.slowMotionLeftMs -= dtMs;
+    return dtMs * GAME_CONFIG.FINAL_KILL_TIME_SCALE;
+  }
+
+  private clampToArena(position: { x: number; y: number }): { x: number; y: number } {
+    return {
+      x: Math.min(GAME_CONFIG.WORLD_WIDTH, Math.max(0, position.x)),
+      y: Math.min(GAME_CONFIG.WORLD_HEIGHT, Math.max(0, position.y)),
+    };
   }
 
   private updatePlayer(
@@ -1032,6 +1085,9 @@ export class GameRoom {
       roundNumber: this.roundNumber,
       countdownMs: this.phase === 'countdown' ? Math.max(0, Math.round(this.phaseTimerMs)) : 0,
       lavaY: this.lavaY !== null ? Math.round(this.lavaY * 10) / 10 : null,
+      suddenDeathInMs: this.phase === 'playing' ? this.getSuddenDeathRemainingMs() : null,
+      slowMotion: this.isSlowMotion(),
+      finalKill: this.finalKill,
       roundWinnerId: this.roundWinnerId,
       roundWinnerName: this.roundWinnerName,
       matchWinnerId: this.matchWinnerId,
