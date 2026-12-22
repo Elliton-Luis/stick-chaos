@@ -620,6 +620,7 @@ export class GameRenderer {
 
     ctx.save();
     ctx.translate(p.x, p.y);
+    ctx.scale(p.bodyScale, p.bodyScale);
 
     const crouchOffset = p.crouching ? 11 : 0;
     const bodyColor = p.hurtTimer > 0 ? '#ffffff' : p.color;

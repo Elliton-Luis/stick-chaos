@@ -1,5 +1,6 @@
 import { GAME_CONFIG } from '../shared/config.js';
 import { MAPS } from '../shared/maps.js';
+import { ROUND_MODIFIERS } from '../shared/modifiers.js';
 import { WEAPONS } from '../shared/weapons.js';
 import type { GameSnapshot, MapId, RoomState } from '../shared/types.js';
 import type { KillFeedItem } from './renderer.js';
@@ -208,7 +209,9 @@ export class UIController {
   ): void {
     const mapDef = MAPS[snapshot.mapId];
     const pingText = isP2PHost ? ' · HOST 0ms' : pingMs > 0 ? ` · UDP ${pingMs}ms` : '';
-    this.hudMap.textContent = `Rodada ${snapshot.roundNumber} · ${mapDef.name}${pingText}`;
+    const modifier = snapshot.modifier ? ROUND_MODIFIERS[snapshot.modifier] : null;
+    const modifierText = modifier ? ` · ${modifier.name}` : '';
+    this.hudMap.textContent = `Rodada ${snapshot.roundNumber} · ${mapDef.name}${modifierText}${pingText}`;
 
     // Scoreboard
     const sorted = [...snapshot.players].sort((a, b) => b.score - a.score);
@@ -243,7 +246,10 @@ export class UIController {
     // Phase banners (held back while the final kill plays in slow motion)
     if (snapshot.phase === 'countdown') {
       const secs = Math.ceil(snapshot.countdownMs / 1000);
-      this.banner.innerHTML = `<div class="banner-title">${mapDef.name}</div><div class="banner-sub">${secs > 0 ? secs : 'LUTE!'}</div>`;
+      const modifierBanner = modifier
+        ? `<div class="banner-modifier">${modifier.name}: ${modifier.description}</div>`
+        : '';
+      this.banner.innerHTML = `<div class="banner-title">${mapDef.name}</div>${modifierBanner}<div class="banner-sub">${secs > 0 ? secs : 'LUTE!'}</div>`;
       this.banner.classList.remove('hidden');
       this.matchEndOverlay.classList.add('hidden');
     } else if (snapshot.phase === 'round_end' && !snapshot.slowMotion) {

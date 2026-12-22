@@ -23,6 +23,17 @@ Jogo de luta multiplayer online em 2D inspirado em *Stick Fight: The Game*, dire
 
 **Aparo:** defenda no instante certo para devolver o ataque. O projétil volta para quem atirou. O golpe corpo a corpo atordoa o atacante. A explosão não pode ser aparada.
 
+## Rodadas malucas
+A partir da segunda rodada, cada rodada tem 40% de chance de ter uma regra especial. A mesma regra não sai em duas rodadas seguidas.
+
+| Regra | Efeito |
+| --- | --- |
+| Gravidade Baixa | A gravidade cai para 45% da gravidade do mapa. Não sai no mapa espacial. |
+| Hora do Martelo | Todos começam com o martelo. Só surgem martelos. |
+| Um Toque | Todos têm 1 de vida. A defesa anula o dano do golpe. |
+| Chuva de Armas | Uma arma cai do céu a cada 0,9 s, com no máximo 14 no chão. |
+| Gigantes | Os bonecos ficam 1,5x maiores e têm 150 de vida. |
+
 ## Como rodar localmente
 
 ```bash

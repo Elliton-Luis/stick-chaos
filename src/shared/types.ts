@@ -17,6 +17,8 @@ export type WeaponId =
 
 export type MapId = 'classic' | 'volcano' | 'bridge' | 'ice' | 'space' | 'towers' | 'trampoline';
 
+export type RoundModifierId = 'low_gravity' | 'hammer_time' | 'one_hp' | 'weapon_rain' | 'giants';
+
 export type RoomPhase = 'lobby' | 'countdown' | 'playing' | 'round_end' | 'match_end';
 
 export interface PlayerInput {
@@ -62,6 +64,7 @@ export interface PlayerSnapshot {
   vy: number;
   hp: number;
   maxHp: number;
+  bodyScale: number;
   alive: boolean;
   crouching: boolean;
   blocking: boolean;
@@ -161,6 +164,8 @@ export interface GameSnapshot {
   phase: RoomPhase;
   mapId: MapId;
   roundNumber: number;
+  modifier: RoundModifierId | null;
+  gravityScale: number; // mapa vezes regra da rodada
   countdownMs: number;
   lavaY: number | null; // volcano map or sudden death
   suddenDeathInMs: number | null; // only while playing

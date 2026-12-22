@@ -32,6 +32,8 @@ export class LocalPredictor {
   private lastRoundSeen = -1;
   private lastServerHp: number = GAME_CONFIG.MAX_HP;
   private stunned = false;
+  private gravityScale = 1;
+  private bodyScale = 1;
   public localAttackAnim = 0;
   public lastLocalAttackAt = 0;
 
@@ -61,6 +63,8 @@ export class LocalPredictor {
     }
 
     this.stunned = serverPlayer.stunTimer > 0;
+    this.gravityScale = snapshot.gravityScale;
+    this.bodyScale = serverPlayer.bodyScale;
 
     // Hard init on first frame or new round
     if (!this.state || snapshot.roundNumber !== this.lastRoundSeen) {
@@ -134,7 +138,7 @@ export class LocalPredictor {
       allowed,
       platforms,
       mapDef.friction,
-      mapDef.gravityScale ?? 1.0,
+      this.gravityScale,
       performance.now()
     );
   }
@@ -232,12 +236,11 @@ export class LocalPredictor {
     s.vx *= AIR_FRICTION;
     s.vy *= AIR_FRICTION;
 
-    const prevBottom = s.y + GAME_CONFIG.PLAYER_HEIGHT / 2;
+    const hw = (GAME_CONFIG.PLAYER_WIDTH * this.bodyScale) / 2;
+    const hh = (GAME_CONFIG.PLAYER_HEIGHT * this.bodyScale) / 2;
+    const prevBottom = s.y + hh;
     s.x += s.vx;
     s.y += s.vy;
-
-    const hw = GAME_CONFIG.PLAYER_WIDTH / 2;
-    const hh = GAME_CONFIG.PLAYER_HEIGHT / 2;
 
     for (const plat of platforms) {
       if (plat.collapsed) continue;
@@ -283,8 +286,8 @@ export class LocalPredictor {
     vy: number,
     platforms: PlatformSnapshot[]
   ): PlatformSnapshot | null {
-    const hw = GAME_CONFIG.PLAYER_WIDTH / 2 - 3;
-    const bottom = y + GAME_CONFIG.PLAYER_HEIGHT / 2;
+    const hw = (GAME_CONFIG.PLAYER_WIDTH * this.bodyScale) / 2 - 3;
+    const bottom = y + (GAME_CONFIG.PLAYER_HEIGHT * this.bodyScale) / 2;
     for (const plat of platforms) {
       if (plat.collapsed) continue;
       const pMinX = plat.x - plat.width / 2;

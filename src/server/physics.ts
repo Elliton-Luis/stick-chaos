@@ -54,9 +54,9 @@ export class PhysicsWorld {
     this.ragdolls = [];
   }
 
-  public loadMap(map: MapDefinition): void {
+  public loadMap(map: MapDefinition, gravityScale: number): void {
     this.reset();
-    this.engine.gravity.y = GAME_CONFIG.GRAVITY * (map.gravityScale ?? 1.0);
+    this.engine.gravity.y = GAME_CONFIG.GRAVITY * gravityScale;
     for (const def of map.platforms) {
       const body = Matter.Bodies.rectangle(def.x, def.y, def.width, def.height, {
         isStatic: true,
@@ -86,12 +86,12 @@ export class PhysicsWorld {
     }
   }
 
-  public createPlayerBody(playerId: string, x: number, y: number): Matter.Body {
+  public createPlayerBody(playerId: string, x: number, y: number, bodyScale: number): Matter.Body {
     const body = Matter.Bodies.rectangle(
       x,
       y,
-      GAME_CONFIG.PLAYER_WIDTH,
-      GAME_CONFIG.PLAYER_HEIGHT,
+      GAME_CONFIG.PLAYER_WIDTH * bodyScale,
+      GAME_CONFIG.PLAYER_HEIGHT * bodyScale,
       {
         inertia: Infinity, // stay upright
         friction: 0,

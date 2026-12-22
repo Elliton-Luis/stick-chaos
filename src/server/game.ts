@@ -11,12 +11,15 @@ import type {
   PlayerSnapshot,
   RoomPhase,
   RoomState,
+  RoundModifierId,
   WeaponId,
   WeaponPickupSnapshot,
 } from '../shared/types.js';
 import { PhysicsWorld } from './physics.js';
 import { CombatSystem, endFreeze, type ServerPlayer } from './combat.js';
 import { decayParryTimers, updateParryWindow } from './parry.js';
+import { getRoundRules, pickRoundModifier, type RoundRules } from '../shared/modifiers.js';
+import { pickDropPosition } from './weapon-drop.js';
 
 interface WeaponPickup {
   id: string;
@@ -48,6 +51,8 @@ export class GameRoom {
   public currentMap: MapId = 'classic';
   public preferredMap: MapId | 'random' = 'random';
   public roundNumber = 0;
+  private modifier: RoundModifierId | null = null;
+  private gravityScale = 1;
 
   public players: Map<string, ServerPlayer> = new Map();
   private inputs: Map<string, PlayerInput> = new Map();
@@ -77,17 +82,24 @@ export class GameRoom {
 
   private onBroadcastState: (state: RoomState) => void;
   private onBroadcastSnapshot: (snapshot: GameSnapshot) => void;
+  private random: () => number;
 
   constructor(
     code: string,
     hostId: string,
     onBroadcastState: (state: RoomState) => void,
-    onBroadcastSnapshot: (snapshot: GameSnapshot) => void
+    onBroadcastSnapshot: (snapshot: GameSnapshot) => void,
+    random: () => number = Math.random
   ) {
     this.code = code;
     this.hostId = hostId;
     this.onBroadcastState = onBroadcastState;
     this.onBroadcastSnapshot = onBroadcastSnapshot;
+    this.random = random;
+  }
+
+  private get rules(): RoundRules {
+    return getRoundRules(this.modifier);
   }
 
   public addPlayer(id: string, name: string, isBot = false): ServerPlayer | null {
@@ -311,8 +323,11 @@ export class GameRoom {
     }
 
     const mapDef = MAPS[this.currentMap];
-    this.physics.loadMap(mapDef);
-    this.combat.reset();
+    this.modifier = pickRoundModifier(this.roundNumber, this.modifier, this.currentMap, this.random);
+    const rules = this.rules;
+    this.gravityScale = (mapDef.gravityScale ?? 1) * rules.gravityMultiplier;
+    this.physics.loadMap(mapDef, this.gravityScale);
+    this.combat.reset(rules);
     this.pickups.clear();
     this.pendingEvents = [];
 
@@ -323,7 +338,7 @@ export class GameRoom {
     this.slowMotionLeftMs = 0;
     this.roundWinnerId = null;
     this.roundWinnerName = null;
-    this.weaponDropTimerMs = 1500; // First weapon drops quickly!
+    this.weaponDropTimerMs = rules.firstDropMs;
 
     // Shuffle spawns so positions vary
     const spawns = [...mapDef.spawns].sort(() => Math.random() - 0.5);
@@ -331,15 +346,15 @@ export class GameRoom {
     for (const p of this.players.values()) {
       const sp = spawns[idx % spawns.length];
       idx++;
-      p.hp = GAME_CONFIG.MAX_HP;
+      p.hp = rules.maxHp;
       p.alive = true;
       p.crouching = false;
       p.blocking = false;
       p.blockStamina = GAME_CONFIG.BLOCK_MAX_STAMINA;
       p.grounded = false;
       p.jumpsLeft = 2;
-      p.weapon = 'fists';
-      p.ammo = -1;
+      p.weapon = rules.forcedWeapon ?? 'fists';
+      p.ammo = WEAPONS[p.weapon].ammo;
       p.attackAnim = 0;
       p.chargeLevel = 0;
       p.hurtTimer = 0;
@@ -355,7 +370,9 @@ export class GameRoom {
       p.lastDamagedAt = 0;
       p.facing = sp.x > GAME_CONFIG.WORLD_WIDTH / 2 ? -1 : 1;
       p.aimAngle = p.facing === 1 ? 0 : Math.PI;
-      p.body = this.physics.createPlayerBody(p.id, sp.x, sp.y);
+      // Sobe o centro para os pés de um corpo maior ficarem no mesmo lugar.
+      const spawnY = sp.y - (GAME_CONFIG.PLAYER_HEIGHT * (rules.bodyScale - 1)) / 2;
+      p.body = this.physics.createPlayerBody(p.id, sp.x, spawnY, rules.bodyScale);
     }
 
     // Drop 2 starter weapons immediately for instant chaos!
@@ -486,10 +503,11 @@ export class GameRoom {
 
     // 6. Weapon drop spawner
     this.weaponDropTimerMs -= dtMs;
-    if (this.weaponDropTimerMs <= 0) {
-      this.weaponDropTimerMs = GAME_CONFIG.WEAPON_DROP_INTERVAL_MS;
-      if (this.pickups.size < GAME_CONFIG.MAX_GROUND_WEAPONS) {
-        this.spawnWeaponDrop();
+    // Arredonda para a soma dos passos fracionários não atrasar a arma em um passo.
+    if (Math.round(this.weaponDropTimerMs) <= 0) {
+      this.weaponDropTimerMs = this.rules.dropIntervalMs;
+      if (this.pickups.size < this.rules.maxGroundWeapons) {
+        this.spawnWeaponDrop(this.rules.rainsWeapons);
       }
     }
 
@@ -520,7 +538,7 @@ export class GameRoom {
         pos.x > GAME_CONFIG.WORLD_WIDTH + GAME_CONFIG.KILL_ZONE_PADDING
       ) {
         cause = 'caiu do mapa';
-      } else if (this.lavaY !== null && pos.y + GAME_CONFIG.PLAYER_HEIGHT * 0.4 >= this.lavaY) {
+      } else if (this.lavaY !== null && pos.y + GAME_CONFIG.PLAYER_HEIGHT * this.rules.bodyScale * 0.4 >= this.lavaY) {
         cause = 'caiu na lava';
         // Launch upward slightly for dramatic ragdoll
         Matter.Body.setVelocity(p.body, { x: p.body.velocity.x, y: -11 });
@@ -763,7 +781,7 @@ export class GameRoom {
       this.pendingEvents.push({
         type: 'jump',
         x: body.position.x,
-        y: body.position.y + GAME_CONFIG.PLAYER_HEIGHT / 2,
+        y: body.position.y + (GAME_CONFIG.PLAYER_HEIGHT * this.rules.bodyScale) / 2,
         playerId: p.id,
       });
     } else if (jumpJustPressed && wallTouch !== 0) {
@@ -774,7 +792,7 @@ export class GameRoom {
       p.jumpsLeft = 1;
       this.pendingEvents.push({
         type: 'jump',
-        x: body.position.x + wallTouch * 12,
+        x: body.position.x + wallTouch * 12 * this.rules.bodyScale,
         y: body.position.y,
         playerId: p.id,
       });
@@ -786,7 +804,7 @@ export class GameRoom {
       this.pendingEvents.push({
         type: 'jump',
         x: body.position.x,
-        y: body.position.y + GAME_CONFIG.PLAYER_HEIGHT / 2,
+        y: body.position.y + (GAME_CONFIG.PLAYER_HEIGHT * this.rules.bodyScale) / 2,
         playerId: p.id,
       });
     }
@@ -799,7 +817,7 @@ export class GameRoom {
       this.pendingEvents.push({
         type: 'jump',
         x: body.position.x,
-        y: body.position.y + GAME_CONFIG.PLAYER_HEIGHT / 2,
+        y: body.position.y + (GAME_CONFIG.PLAYER_HEIGHT * this.rules.bodyScale) / 2,
         playerId: p.id,
       });
     }
@@ -843,10 +861,14 @@ export class GameRoom {
     p.prevJumpHeld = input.jump;
   }
 
+  private getPickupRadius(): number {
+    return GAME_CONFIG.WEAPON_PICKUP_RADIUS * this.rules.bodyScale;
+  }
+
   private tryPickupWeapon(p: ServerPlayer): void {
     if (!p.body) return;
     let closest: WeaponPickup | null = null;
-    let closestDist: number = GAME_CONFIG.WEAPON_PICKUP_RADIUS;
+    let closestDist = this.getPickupRadius();
 
     for (const pickup of this.pickups.values()) {
       const d = Math.hypot(
@@ -881,14 +903,10 @@ export class GameRoom {
     this.pickups.delete(closest.id);
   }
 
-  private spawnWeaponDrop(): void {
-    const mapDef = MAPS[this.currentMap];
-    const zones = mapDef.weaponDropZones;
-    const zone = zones[Math.floor(Math.random() * zones.length)];
-    const weapon = pickRandomWeapon();
-    const def = WEAPONS[weapon];
-    const jitterX = (Math.random() - 0.5) * 60;
-    this.spawnSpecificWeapon(weapon, def.ammo, zone.x + jitterX, zone.y);
+  private spawnWeaponDrop(fromSky = false): void {
+    const weapon = this.rules.forcedWeapon ?? pickRandomWeapon();
+    const { x, y } = pickDropPosition(MAPS[this.currentMap], fromSky);
+    this.spawnSpecificWeapon(weapon, WEAPONS[weapon].ammo, x, y);
   }
 
   private spawnSpecificWeapon(weapon: WeaponId, ammo: number, x: number, y: number): void {
@@ -967,7 +985,7 @@ export class GameRoom {
     if (nearestPickup && Math.hypot(nearestPickup.body.position.x - pos.x, nearestPickup.body.position.y - pos.y) < 380) {
       targetX = nearestPickup.body.position.x;
       targetY = nearestPickup.body.position.y;
-      if (Math.hypot(targetX - pos.x, targetY - pos.y) < GAME_CONFIG.WEAPON_PICKUP_RADIUS - 6) {
+      if (Math.hypot(targetX - pos.x, targetY - pos.y) < this.getPickupRadius() - 6) {
         input.pickup = true;
       }
     } else if (nearestEnemy && nearestEnemy.body) {
@@ -1063,7 +1081,8 @@ export class GameRoom {
         vx: p.body ? Math.round(p.body.velocity.x * 100) / 100 : 0,
         vy: p.body ? Math.round(p.body.velocity.y * 100) / 100 : 0,
         hp: p.hp,
-        maxHp: GAME_CONFIG.MAX_HP,
+        maxHp: this.rules.maxHp,
+        bodyScale: this.rules.bodyScale,
         alive: p.alive,
         crouching: p.crouching,
         blocking: p.blocking,
@@ -1107,6 +1126,8 @@ export class GameRoom {
       phase: this.phase,
       mapId: this.currentMap,
       roundNumber: this.roundNumber,
+      modifier: this.modifier,
+      gravityScale: this.gravityScale,
       countdownMs: this.phase === 'countdown' ? Math.max(0, Math.round(this.phaseTimerMs)) : 0,
       lavaY: this.lavaY !== null ? Math.round(this.lavaY * 10) / 10 : null,
       suddenDeathInMs: this.phase === 'playing' ? this.getSuddenDeathRemainingMs() : null,

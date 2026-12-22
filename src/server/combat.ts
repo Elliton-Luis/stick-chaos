@@ -2,6 +2,7 @@ import Matter from 'matter-js';
 import { GAME_CONFIG } from '../shared/config.js';
 import { WEAPONS } from '../shared/weapons.js';
 import type { GameEvent, ProjectileSnapshot, WeaponId } from '../shared/types.js';
+import { getRoundRules, type RoundRules } from '../shared/modifiers.js';
 import { isParrying, parryMelee, parryProjectile } from './parry.js';
 import type { PhysicsWorld } from './physics.js';
 
@@ -91,7 +92,10 @@ export function endFreeze(player: ServerPlayer): void {
 export class CombatSystem {
   public projectiles: ServerProjectile[] = [];
 
-  public reset(): void {
+  private rules: RoundRules = getRoundRules(null);
+
+  public reset(rules: RoundRules = getRoundRules(null)): void {
+    this.rules = rules;
     this.projectiles = [];
   }
 
@@ -182,7 +186,7 @@ export class CombatSystem {
       const dx = target.body.position.x - ax;
       const dy = target.body.position.y - ay;
       const dist = Math.hypot(dx, dy);
-      if (dist > range + 18) continue;
+      if (dist > (range + 18) * this.rules.bodyScale) continue;
 
       const angleToTarget = Math.atan2(dy, dx);
       const diff = Math.abs(normalizeAngle(angleToTarget - attacker.aimAngle));
@@ -665,7 +669,7 @@ export class CombatSystem {
 
     const blocked = target.blocking && target.blockStamina > 5;
     const damage = Math.round(
-      rawDamage * (blocked ? GAME_CONFIG.BLOCK_DAMAGE_MULTIPLIER : 1)
+      rawDamage * (blocked ? this.rules.blockDamageMultiplier : 1)
     );
     const kbMult = blocked ? GAME_CONFIG.BLOCK_KNOCKBACK_MULTIPLIER : 1;
 

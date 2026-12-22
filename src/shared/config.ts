@@ -64,6 +64,20 @@ export const GAME_CONFIG = {
   THROWN_WEAPON_DAMAGE: 24,
   THROWN_WEAPON_KNOCKBACK: 11,
 
+  // Weapon drops: first one of the round
+  FIRST_WEAPON_DROP_MS: 1500,
+
+  // Round modifiers
+  MODIFIER_CHANCE: 0.4,
+  LOW_GRAVITY_SCALE: 0.45,
+  GIANT_BODY_SCALE: 1.5,
+  GIANT_MAX_HP: 150,
+  WEAPON_RAIN_INTERVAL_MS: 900,
+  WEAPON_RAIN_MAX_GROUND_WEAPONS: 14,
+  WEAPON_RAIN_MIN_X: 100,
+  WEAPON_RAIN_MAX_X: 1180,
+  WEAPON_RAIN_Y: -20,
+
   // Player palette (up to 8 distinct vibrant colors)
   PLAYER_COLORS: [
     '#FF4757', // Crimson Red

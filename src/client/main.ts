@@ -163,7 +163,8 @@ function gameLoop(now: number): void {
           const res = predictor.stepFixed(packet, latestSnapshot.platforms, latestSnapshot.mapId);
           if (res.jumped || res.bounced) {
             const pos = predictor.getPredictedPosition();
-            if (pos) renderer.triggerLocalJump(pos.x, pos.y + GAME_CONFIG.PLAYER_HEIGHT / 2);
+            const bodyScale = latestSnapshot.players.find((p) => p.id === network.playerId)?.bodyScale ?? 1;
+            if (pos) renderer.triggerLocalJump(pos.x, pos.y + (GAME_CONFIG.PLAYER_HEIGHT * bodyScale) / 2);
           }
         }
 
