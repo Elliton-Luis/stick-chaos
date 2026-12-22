@@ -21,6 +21,8 @@ Jogo de luta multiplayer online em 2D inspirado em *Stick Fight: The Game*, dire
 | `E` | Pegar arma |
 | `Q` | Arremessar arma |
 
+**Aparo:** defenda no instante certo para devolver o ataque. O projétil volta para quem atirou. O golpe corpo a corpo atordoa o atacante. A explosão não pode ser aparada.
+
 ## Como rodar localmente
 
 ```bash

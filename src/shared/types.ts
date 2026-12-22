@@ -77,6 +77,8 @@ export interface PlayerSnapshot {
   hurtTimer: number; // >0 flashes white/red
   frozenTimer: number; // >0 encased in ice block!
   burnTimer: number; // >0 on fire!
+  stunTimer: number; // >0 stunned by a parry
+  freezeImmunityTimer: number; // >0 cannot be frozen again
   score: number;
   isBot: boolean;
   ackSeq?: number;
@@ -150,7 +152,8 @@ export type GameEvent =
   | { type: 'throw'; playerId: string; weapon: WeaponId; x: number; y: number }
   | { type: 'bridge_break'; x: number; y: number; width: number }
   | { type: 'jump'; x: number; y: number; playerId: string }
-  | { type: 'sudden_death' };
+  | { type: 'sudden_death' }
+  | { type: 'parry'; x: number; y: number; playerId: string; attackerId: string };
 
 export interface GameSnapshot {
   tick: number;

@@ -155,6 +155,11 @@ export class SoundEngine {
     }
   }
 
+  public playParry(): void {
+    this.playTone(1900, 1500, 0.16, 'square', 0.12);
+    this.playTone(2800, 2300, 0.24, 'triangle', 0.16);
+  }
+
   public playSuddenDeathAlarm(): void {
     for (const delayMs of ALARM_BEEP_DELAYS_MS) {
       setTimeout(() => this.playTone(880, 440, 0.26, 'square', 0.2), delayMs);

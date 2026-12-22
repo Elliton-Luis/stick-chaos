@@ -41,7 +41,7 @@ function tryTriggerLocalAttackFeedback(aimAngle: number): void {
   const latest = network.getLatestSnapshot();
   if (!latest || latest.phase !== 'playing') return;
   const me = latest.players.find((p) => p.id === network.playerId);
-  if (!me || !me.alive) return;
+  if (!me || !me.alive || me.stunTimer > 0) return;
 
   const weaponDef = WEAPONS[me.weapon];
   if (me.weapon === 'hammer') return; // Hammer fires on release after charging!

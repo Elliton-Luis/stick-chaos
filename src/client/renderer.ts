@@ -238,6 +238,22 @@ export class GameRenderer {
           this.sound.playSuddenDeathAlarm();
           this.addShake(14);
           break;
+
+        case 'parry':
+          this.sound.playParry();
+          this.addShake(8);
+          this.spawnBurst(ev.x, ev.y, 16, '#ffffff', 7);
+          this.spawnBurst(ev.x, ev.y, 10, '#dff9fb', 4.5);
+          this.floatingTexts.push({
+            x: ev.x,
+            y: ev.y - 30,
+            vy: -36,
+            text: 'APAROU!',
+            color: '#ffffff',
+            life: 0.9,
+            maxLife: 0.9,
+          });
+          break;
       }
     }
   }
@@ -839,6 +855,9 @@ export class GameRenderer {
       ctx.stroke();
     }
 
+    if (p.freezeImmunityTimer > 0) this.drawFreezeImmunityOutline(ctx);
+    if (p.stunTimer > 0) this.drawStunStars(ctx, headX, headY);
+
     // Local player arrow indicator
     if (isLocal) {
       ctx.fillStyle = '#ffd32a';
@@ -879,6 +898,25 @@ export class GameRenderer {
     ctx.fillText(p.name, 0, barY - 4);
 
     ctx.restore();
+  }
+
+  private drawFreezeImmunityOutline(ctx: CanvasRenderingContext2D): void {
+    ctx.strokeStyle = 'rgba(116, 185, 255, 0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(-19, -34, 38, 66, 10);
+    ctx.stroke();
+  }
+
+  private drawStunStars(ctx: CanvasRenderingContext2D, headX: number, headY: number): void {
+    const starCount = 3;
+    ctx.fillStyle = '#ffd32a';
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    for (let i = 0; i < starCount; i++) {
+      const angle = this.animTime * 6 + (i * Math.PI * 2) / starCount;
+      ctx.fillText('★', headX + Math.cos(angle) * 14, headY - 10 + Math.sin(angle) * 5);
+    }
   }
 
   private drawWeaponGraphic(

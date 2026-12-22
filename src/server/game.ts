@@ -15,7 +15,8 @@ import type {
   WeaponPickupSnapshot,
 } from '../shared/types.js';
 import { PhysicsWorld } from './physics.js';
-import { CombatSystem, type ServerPlayer } from './combat.js';
+import { CombatSystem, endFreeze, type ServerPlayer } from './combat.js';
+import { decayParryTimers, updateParryWindow } from './parry.js';
 
 interface WeaponPickup {
   id: string;
@@ -126,6 +127,11 @@ export class GameRoom {
       frozenTimer: 0,
       burnTimer: 0,
       burnTickAccum: 0,
+      parryWindowMs: 0,
+      parryCooldownMs: 0,
+      stunTimer: 0,
+      freezeImmunityTimer: 0,
+      prevBlockHeld: false,
       lastDamagerId: null,
       lastDamagedAt: 0,
       body: null,
@@ -340,6 +346,11 @@ export class GameRoom {
       p.frozenTimer = 0;
       p.burnTimer = 0;
       p.burnTickAccum = 0;
+      p.parryWindowMs = 0;
+      p.parryCooldownMs = 0;
+      p.stunTimer = 0;
+      p.freezeImmunityTimer = 0;
+      p.prevBlockHeld = false;
       p.lastDamagerId = null;
       p.lastDamagedAt = 0;
       p.facing = sp.x > GAME_CONFIG.WORLD_WIDTH / 2 ? -1 : 1;
@@ -411,6 +422,7 @@ export class GameRoom {
       this.phaseTimerMs -= dtMs;
       const simDtMs = this.consumeSlowMotion(dtMs);
       this.physics.step(simDtMs);
+      for (const p of this.players.values()) decayParryTimers(p, simDtMs);
       this.combat.updateProjectiles(simDtMs, this.players, this.physics, this.pendingEvents, now);
       if (this.phaseTimerMs <= 0) {
         this.startNextRound(false);
@@ -424,6 +436,7 @@ export class GameRoom {
       const simDtMs = this.consumeSlowMotion(dtMs);
       this.physics.step(simDtMs);
       if (wasSlowMotion) {
+        for (const p of this.players.values()) decayParryTimers(p, simDtMs);
         this.combat.updateProjectiles(simDtMs, this.players, this.physics, this.pendingEvents, now);
       }
       return;
@@ -599,7 +612,11 @@ export class GameRoom {
     // Decay timers & status effects (freeze + burn!)
     if (p.attackAnim > 0) p.attackAnim = Math.max(0, p.attackAnim - dtSec * 4.5);
     if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dtSec);
-    if (p.frozenTimer > 0) p.frozenTimer = Math.max(0, p.frozenTimer - dtSec);
+    decayParryTimers(p, dtMs);
+    if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dtSec);
+    if (p.freezeImmunityTimer > 0) p.freezeImmunityTimer = Math.max(0, p.freezeImmunityTimer - dtSec);
+    if (p.frozenTimer > dtSec) p.frozenTimer -= dtSec;
+    else endFreeze(p);
     if (p.burnTimer > 0) {
       p.burnTimer = Math.max(0, p.burnTimer - dtSec);
       p.burnTickAccum += dtSec;
@@ -644,8 +661,8 @@ export class GameRoom {
       }
     }
 
-    // If FROZEN in ice block: slide helplessly and cannot act!
-    if (p.frozenTimer > 0) {
+    // FROZEN in ice block or STUNNED by a parry: slide helplessly and cannot act!
+    if (p.frozenTimer > 0 || p.stunTimer > 0) {
       p.blocking = false;
       p.crouching = false;
       p.chargeLevel = 0;
@@ -656,6 +673,8 @@ export class GameRoom {
       p.prevPickupHeld = input.pickup;
       p.prevThrowHeld = input.throwWeapon;
       p.prevJumpHeld = input.jump;
+      p.prevBlockHeld = input.block;
+      p.parryWindowMs = 0;
       return;
     }
 
@@ -678,6 +697,9 @@ export class GameRoom {
         p.blockStamina + GAME_CONFIG.BLOCK_REGEN_PER_SEC * dtSec
       );
     }
+
+    updateParryWindow(p, input.block && !p.prevBlockHeld);
+    p.prevBlockHeld = input.block;
 
     // Horizontal movement (snappy turnaround + frozen ground ice physics!)
     const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -1057,6 +1079,8 @@ export class GameRoom {
         hurtTimer: Math.round(p.hurtTimer * 100) / 100,
         frozenTimer: Math.round(p.frozenTimer * 100) / 100,
         burnTimer: Math.round(p.burnTimer * 100) / 100,
+        stunTimer: Math.round(p.stunTimer * 100) / 100,
+        freezeImmunityTimer: Math.round(p.freezeImmunityTimer * 100) / 100,
         score: p.score,
         isBot: p.isBot,
         ackSeq: this.lastAckSeq.get(p.id) ?? 0,

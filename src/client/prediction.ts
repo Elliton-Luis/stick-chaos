@@ -31,6 +31,7 @@ export class LocalPredictor {
   private lastTickSeen = -1;
   private lastRoundSeen = -1;
   private lastServerHp: number = GAME_CONFIG.MAX_HP;
+  private stunned = false;
   public localAttackAnim = 0;
   public lastLocalAttackAt = 0;
 
@@ -58,6 +59,8 @@ export class LocalPredictor {
       this.lastServerHp = GAME_CONFIG.MAX_HP;
       return;
     }
+
+    this.stunned = serverPlayer.stunTimer > 0;
 
     // Hard init on first frame or new round
     if (!this.state || snapshot.roundNumber !== this.lastRoundSeen) {
@@ -89,7 +92,8 @@ export class LocalPredictor {
     const dist = Math.hypot(errX, errY);
 
     // If player just took damage or got hit by knockback/recoil/blackhole, adopt server velocity
-    const tookHit = serverPlayer.hp < this.lastServerHp || serverPlayer.hurtTimer > 0.05;
+    // O empurrão do aparo não tira vida, por isso o atordoamento também conta.
+    const tookHit = serverPlayer.hp < this.lastServerHp || serverPlayer.hurtTimer > 0.05 || this.stunned;
     this.lastServerHp = serverPlayer.hp;
 
     if (tookHit) {
@@ -117,14 +121,17 @@ export class LocalPredictor {
   ): { jumped: boolean; bounced: boolean } {
     if (!this.state) return { jumped: false, bounced: false };
 
-    this.state.aimAngle = input.aimAngle;
-    this.state.facing = Math.cos(input.aimAngle) >= 0 ? 1 : -1;
-    this.state.crouching = input.crouch;
+    const allowed = this.stunned
+      ? { ...input, left: false, right: false, jump: false, crouch: false, block: false }
+      : input;
+    this.state.aimAngle = allowed.aimAngle;
+    this.state.facing = Math.cos(allowed.aimAngle) >= 0 ? 1 : -1;
+    this.state.crouching = allowed.crouch;
 
     const mapDef = MAPS[mapId];
     return this.simulateStep(
       this.state,
-      input,
+      allowed,
       platforms,
       mapDef.friction,
       mapDef.gravityScale ?? 1.0,
@@ -155,8 +162,8 @@ export class LocalPredictor {
         vx: this.state!.vx,
         vy: this.state!.vy,
         grounded: this.state!.grounded,
-        crouching: liveInput.crouch,
-        blocking: liveInput.block && p.blockStamina > 2,
+        crouching: !this.stunned && liveInput.crouch,
+        blocking: !this.stunned && liveInput.block && p.blockStamina > 2,
         aimAngle: liveInput.aimAngle,
         facing: Math.cos(liveInput.aimAngle) >= 0 ? 1 : -1,
         attackAnim: Math.max(p.attackAnim, this.localAttackAnim),

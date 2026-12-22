@@ -2,6 +2,7 @@ import Matter from 'matter-js';
 import { GAME_CONFIG } from '../shared/config.js';
 import { WEAPONS } from '../shared/weapons.js';
 import type { GameEvent, ProjectileSnapshot, WeaponId } from '../shared/types.js';
+import { isParrying, parryMelee, parryProjectile } from './parry.js';
 import type { PhysicsWorld } from './physics.js';
 
 export interface ServerPlayer {
@@ -31,6 +32,11 @@ export interface ServerPlayer {
   frozenTimer: number;
   burnTimer: number;
   burnTickAccum: number;
+  parryWindowMs: number;
+  parryCooldownMs: number;
+  stunTimer: number;
+  freezeImmunityTimer: number;
+  prevBlockHeld: boolean;
   lastDamagerId: string | null;
   lastDamagedAt: number;
   body: Matter.Body | null;
@@ -74,6 +80,12 @@ export function normalizeAngle(angle: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
+}
+
+export function endFreeze(player: ServerPlayer): void {
+  if (player.frozenTimer <= 0) return;
+  player.frozenTimer = 0;
+  player.freezeImmunityTimer = GAME_CONFIG.FREEZE_IMMUNITY_SEC;
 }
 
 export class CombatSystem {
@@ -175,6 +187,10 @@ export class CombatSystem {
       const angleToTarget = Math.atan2(dy, dx);
       const diff = Math.abs(normalizeAngle(angleToTarget - attacker.aimAngle));
       if (diff <= halfArc || dist < 26) {
+        if (isParrying(target)) {
+          parryMelee(target, attacker, events);
+          continue;
+        }
         hitSomeone = true;
         const dirX = Math.cos(attacker.aimAngle);
         const upwardBoost = attacker.weapon === 'frying_pan' ? -0.72 : charge > 0.35 ? -0.55 : -0.35;
@@ -416,6 +432,7 @@ export class CombatSystem {
       const speed = Math.hypot(proj.vx, proj.vy) * stepScale;
       const steps = Math.max(1, Math.ceil(speed / 10));
       let destroyed = false;
+      let parried = false;
 
       for (let s = 0; s < steps; s++) {
         proj.x += (proj.vx * stepScale) / steps;
@@ -493,6 +510,11 @@ export class CombatSystem {
             proj.y >= b.min.y - pad &&
             proj.y <= b.max.y + pad
           ) {
+            if (isParrying(target)) {
+              parryProjectile(proj, target, players.get(proj.ownerId) ?? null, events);
+              parried = true;
+              break;
+            }
             if (proj.isRocket || proj.isBlackhole) {
               this.explode(
                 proj.x,
@@ -510,7 +532,7 @@ export class CombatSystem {
               const extraUp = proj.isBanana ? -13.5 : proj.isSnake ? -4.5 : -2.2;
               if (proj.isFlame) {
                 target.burnTimer = Math.max(target.burnTimer, 2.6);
-                target.frozenTimer = 0; // Fire melts ice!
+                endFreeze(target); // Fire melts ice!
               }
               if (proj.isFreeze) {
                 target.burnTimer = 0; // Ice extinguishes fire!
@@ -526,8 +548,9 @@ export class CombatSystem {
                     events,
                     now
                   );
+                  endFreeze(target);
                 } else {
-                  target.frozenTimer = 2.3;
+                  if (target.freezeImmunityTimer <= 0) target.frozenTimer = 2.3;
                   this.applyDamage(
                     target,
                     attacker,
@@ -557,7 +580,7 @@ export class CombatSystem {
           }
         }
 
-        if (destroyed) break;
+        if (destroyed || parried) break;
       }
 
       if (destroyed) {
